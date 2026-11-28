@@ -246,20 +246,17 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
           maxSurge 1 / maxUnavailable 0, preStop sleep 10초 + server.shutdown graceful(단계당 20초) + terminationGracePeriodSeconds 45, PDB minAvailable 1.
           확인(부하 중 Pod 삭제, PC → http://localhost): coupon-api 목록 2,582건·채팅 지난 대화 5,742건 실패 0, ShedLock 타임아웃 정리 2분간 5회 모두 한 Pod,
           PUBSUB NUMSUB 2. **preStop 없이도 실패 0**(2회) — 로컬 단일 노드는 Service 제외가 즉시 퍼져서(아래 메모). 이 PC 기동이 느려 startup probe 120초 → 300초
-  - [ ] 8-6) 수동 확인 (docs/manual-check.md 절차를 클러스터에서) — **진행 중**, 절차·기록표는 manual-check.md "5. 로컬 Kubernetes에서 (8-6)"
-    - [x] 완료 (2026-11-27, 노트북 PC): L 이벤트 채팅 L1~L11, M2~M3(채팅 Pod 하나 삭제 → 그 Pod 창만 재연결·서버 간 전달), M5 ShedLock(2대 중 한 Pod만 — 8-5 때 확인)
-    - [ ] **남은 것 (다른 PC에서 이어서)** — 추천 순서:
-          ① 브라우저: A 로그인(카카오·구글, A2~A5) / **M1 네이버**(먼저 네이버 콘솔에 `http://localhost/login/oauth2/code/naver` 추가 등록) /
-             B 발급 / C 관리자 생성 / D AI 문구 / G 모바일 폭 / J 챗봇 창 / M6 상세 캐시(X-Cache-Status MISS → HIT)
-          ② 함께: E 장애 격리(`kubectl scale deploy/llm-service --replicas=0` → 문구 생성 60~75초 뒤 중단 안내 → `=1`),
-             F 예산 초과(`kubectl exec -n coupon-rush redis-0 -- redis-cli HSET "llm:usage:{오늘}" total_tokens 50000` → 되돌리기)
-          ③ Claude가 API로: I 챗봇(로그인 access token 필요), **M4 발급 중 rolling update**(시험 회원 여러 명 발급 중 `kubectl rollout restart deploy/coupon-api`
-             → 5xx 0·발급 ≤ 수량·대조 API 일치, 시험 회원은 정리) — 교체에 2~4분 걸려 화면 확인과 섞이지 않게 마지막에
-          K MCP(port-forward)는 선택
+  - [x] 8-6) 수동 확인 (docs/manual-check.md "5. 로컬 Kubernetes에서 (8-6)" + 기록표) — 2026-11-28 완료 (K MCP는 선택이라 생략, H 실제 Claude는 여전히 미실행)
+    - 2026-11-27 노트북 PC: L 이벤트 채팅, M2~M3 채팅 Pod 하나 삭제·서버 간 전달, M5 ShedLock
+    - 2026-11-28 데스크톱 PC: A 로그인·M1 네이버·B·C(C3은 노트북에서)·D·E·F·G·J·M6 브라우저, I 챗봇·M4 무중단 배포는 API(직접 서명한 JWT)
+    - **M4에서 게이트웨이 문제 발견·수정**: 조회 약 960건/초를 이어 걸자 85초째부터 502 약 9,950건(교체와 무관) — nginx가 백엔드로 요청마다 새 연결 →
+      TIME_WAIT(60초)가 임시 포트 약 2.8만 개를 다 씀(`connect() failed (99: Address not available)`). upstream keepalive로 바꾼 뒤 같은 부하 + rolling update
+      5xx 0, TIME_WAIT 약 1만 → 270~400, 처리량 약 1.9배 — 아래 "게이트웨이 (8-4)"의 keepalive 메모
     - **다른 PC에서 시작할 때**: 클러스터·데이터는 PC마다 따로다(이 PC의 클러스터 DB·회원·이벤트는 옮겨지지 않음). 그 PC에 클러스터가 없으면
       8-0 준비(`%USERPROFILE%\.wslconfig` — PC 메모리에 맞게, Kubernetes 켜기 **kubeadm**) → README "서비스 이미지 빌드" 5개 → local-setup.ps1 → `kubectl apply -k infra/k8s/overlays/local`
       → http://localhost 에서 로그인 → 클러스터 DB에서 `UPDATE users SET role='ADMIN' WHERE id=…` (psql 은 `kubectl exec -n coupon-rush postgres-0 -- psql -U … -d …`).
-      **이미 클러스터가 있는 PC는 coupon-api·web-chat-service 이미지를 다시 빌드**(ShedLock·graceful 설정) 후 apply — V10(shedlock)이 기동 때 적용된다.
+      **이미 클러스터가 있는 PC는 coupon-api·web-chat-service·frontend 이미지를 다시 빌드**(ShedLock·graceful 설정, 게이트웨이 keepalive) 후 apply + 같은 태그라
+      `kubectl rollout restart deploy/{앱}` — V10(shedlock)이 기동 때 적용된다.
       2026-11-27 노트북 PC(i5-8250U, 19.9GB)는 .wslconfig memory=12GB·processors=8, 앱 기동 50~120초(느림 — "여러 대 (8-5)" 메모)
 - [ ] 9. Spring Batch — 2026-11-22 결정: 후보 ①(종료된 이벤트 결과 집계), 별도 모듈 coupon-batch. 아래 "Spring Batch 계획 (E)"
 - [ ] 10. Postgres → AWS RDS (마지막, 2026-11-24 결정) — 배포·배치가 끝난 뒤. 실무에서 가장 흔한 조합(앱은 Kubernetes, 운영 DB는 관리형)을
@@ -338,6 +335,12 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
     snippet으로 나눈 이유: nginx는 location 안에 proxy_set_header / add_header가 하나라도 있으면 바깥 것을 **물려받지 않는다**(WebSocket·assets location에서 통째로 빠짐).
   - 라우팅은 Vite 프록시와 같다(규칙을 바꾸면 vite.config.ts와 함께): /api/web-chat/rooms/·= /ws/web-chat → web-chat-service:8083, /api/·/oauth2/·/login/oauth2/ → coupon-api:8080,
     그 밖은 정적 파일/SPA. **/internal/**, /actuator/**, mcp-server는 프록시 규칙에 없어서 백엔드에 닿지 않는다**(index.html이 나감).
+  - **백엔드 연결 재사용 (2026-11-28, 8-6 M4에서 발견)**: upstream coupon_api(keepalive 32) / web_chat_service(16), keepalive_timeout 15s, keepalive_time 1m,
+    Connection 헤더는 proxy-headers.conf에서 map 값(일반 요청 = 비움, WebSocket = upgrade) — 한 곳에서만 정한다(두 번 쓰면 헤더 두 개).
+    이유: nginx 기본은 Connection: close라 요청마다 새 연결 → 닫힌 연결이 TIME_WAIT 60초 동안 임시 포트를 쥠 → 초당 약 470건 넘게 백엔드로 가면 포트(약 2.8만)가 바닥나 502.
+    keepalive 32는 상한이 아니라 "쉬는 연결을 남겨 두는 수"(동시 요청이 넘치면 더 열고 끝나면 닫음). 필요한 동시 연결 ≈ 초당 요청 × 처리 시간(1,000건 × 5ms ≈ 5개).
+    timeout 15s는 **Tomcat 유휴 제한(기본 60초)보다 짧게**(백엔드가 먼저 닫은 연결에 요청을 실으면 502), keepalive_time 1m은 Service가 연결을 맺을 때 Pod를 고르므로
+    쏠림·새 Pod 무시를 주기적으로 다시 섞으려고. 대가: 교체 때 옛 Pod에 붙은 연결(특히 POST는 nginx가 재시도 안 함) → graceful shutdown·preStop에 맡기고 M4로 확인(5xx 0).
   - Host는 브라우저 값 그대로($http_host) + coupon-api SERVER_FORWARDHEADERSSTRATEGY=native → OAuth redirect_uri = http://localhost/login/oauth2/code/{제공자}.
     **X-Forwarded-For는 덧붙이지 않고 $remote_addr로 덮어쓴다**(맨 앞 입구라 브라우저가 보낸 값은 위조 가능 — 비로그인 검색 한도가 IP 기준).
     로컬에서 $remote_addr는 Docker Desktop 중계 주소(192.168.127.x)라 비로그인 전원이 한 한도를 나눠 씀. AWS에서 앞에 로드밸런서가 생기면 real_ip(set_real_ip_from)로 바꿀 것.
@@ -375,7 +378,8 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
   - 종료 코드 143(128 + SIGTERM)은 Java의 정상 종료라 Kubernetes가 "Error"로 표시해도 문제 아님. 삭제 → 사라질 때까지 preStop 있음 약 18초 / 없음 8~13초.
   - **실험: preStop 없이도 실패 0** (부하 4동시 × 40초 중 Pod 삭제 2회). 로컬은 노드가 하나라 kube-proxy 규칙이 SIGTERM보다 먼저 바뀐 것으로 본다.
     노드가 여럿이거나 앞에 AWS 로드밸런서(대상 해제에 수 초)가 있으면 이 간격이 커진다 → preStop은 유지, AWS 때 다시 비교.
-    nginx는 proxy_pass 호스트 이름 하나(= Service ClusterIP)라 upstream keepalive가 없어 요청마다 새 연결 → 연결이 옛 Pod에 붙어 있는 문제는 없다.
+    (8-5 당시 nginx는 upstream keepalive가 없어 요청마다 새 연결이라 연결이 옛 Pod에 붙는 문제가 없었다 → 2026-11-28 포트 고갈 때문에 keepalive로 바꿈,
+    keepalive + rolling update도 M4에서 5xx 0 — "게이트웨이 (8-4)"의 백엔드 연결 재사용 메모)
   - WebSocket은 몇 시간짜리라 graceful로 기다릴 수 없다 → 종료 때 닫히고 브라우저 자동 재연결(D4)로 살아 있는 Pod에. 저장 대기열은 꺼지기 전 저장(D6).
   - PodDisruptionBudget minAvailable 1 (base/disruption-budgets.yaml): drain·업그레이드 같은 계획된 중단에서 두 대 동시 중단 방지. 로컬(노드 1개)에선 효과 적음, AWS용.
   - Kafka: coupon-issue-requests 파티션 3 / Pod 2 × concurrency 3 = 6 → 3개는 대기(정상). llm-results 컨슈머도 Pod마다 1개 → 하나는 대기.

@@ -307,7 +307,7 @@ LLM 은 fake 그대로(H 제외). 클러스터 DB·Redis 는 compose 와 별개 
 | M3 | 두 창이 서로 다른 Pod 에 붙은 상태에서 대화 (Pod 별 로그로 확인) | 서로 바로 보임 (서버 간 전달 D3) |
 | M4 | 발급 중 coupon-api rolling update: 수량 N 이벤트에 여러 회원이 발급하는 동안 `kubectl rollout restart deploy/coupon-api -n coupon-rush` | 실패(5xx) 없음, 발급 수 ≤ N, 대조 API `GET /api/admin/coupons/{id}/reconciliation` 일치 |
 | M5 | `SELECT name, locked_by, locked_at FROM shedlock;` (몇 분 간격 2번) | 작업마다 한 Pod 이름, 타임아웃 정리는 30초마다 갱신 |
-| M6 | 상세 화면을 보며 F12 Network → `/api/coupons/{id}` 응답 헤더 | `X-Cache-Status` MISS → HIT (게이트웨이 1초 캐시) |
+| M6 | 상세 화면을 보며 F12 Network → `/api/coupons/{id}` 응답 헤더. HIT 을 보려면 **F5 를 1초 안에 두세 번**(또는 같은 이벤트 탭 2개) | `X-Cache-Status` 처음 MISS(그 주소 첫 요청), 1초 안의 다음 요청 HIT (게이트웨이 1초 캐시). 화면의 3초 자동 조회만 보면 매번 캐시가 지난 뒤라 **EXPIRED**(백엔드에서 새로 받음) — 정상 |
 
 ## 기록표
 
@@ -330,19 +330,19 @@ LLM 은 fake 그대로(H 제외). 클러스터 DB·Redis 는 compose 와 별개 
 
 | 항목 | 결과 (✓/✗) | 메모 |
 |---|---|---|
-| A 로그인 (카카오·구글) | | |
-| M1 네이버 로그인 | | |
-| B 목록·상세·발급 | | |
-| C 관리자 생성 | | |
-| D AI 문구 추천 | | |
-| E 장애 격리 (llm-service scale 0) | | |
-| F 예산 초과 | | |
-| G 모바일 폭 | | |
-| I 챗봇 (API) | | |
-| J 챗봇 창 | | |
+| A 로그인 (카카오·구글) |✓ | 2026-11-28 데스크톱 PC 브라우저(http://localhost) |
+| M1 네이버 로그인 |✓ | 2026-11-28 네이버 콘솔에 http://localhost 콜백 등록 후 로그인 → 클러스터 DB에 NAVER 회원 생성 확인 |
+| B 목록·상세·발급 |✓ | 2026-11-28 브라우저(http://localhost) |
+| C 관리자 생성 |✓ | 2026-11-28 C1·C2·C4 (카카오 = ADMIN, 네이버 = 일반 회원). C3 정상 생성은 이 PC 클러스터에선 생략 — 노트북 클러스터에서 확인 |
+| D AI 문구 추천 |✓ | 2026-11-28 fake 제공자 |
+| E 장애 격리 (llm-service scale 0) |✓ | 2026-11-28 scale 0 → 문구 생성 중단 안내, 그동안 목록·발급 정상 / scale 1 → 4초 기동, 남은 요청 "마감이 지난 요청 — LLM 호출 안 함"(LLM 0회) → 다시 생성 3초 안에 후보 |
+| F 예산 초과 |✓ | 2026-11-28 redis-0 에서 total_tokens 241 → 50000 → 문구 생성 즉시 예산 안내, [다시 시도] 없음 → 241로 되돌림 |
+| G 모바일 폭 |✓ | 2026-11-28 |
+| I 챗봇 (API) |✓ | 2026-11-28 Node 스크립트(클러스터 JWT_SECRET으로 직접 서명한 access token, http://localhost 경유). I1~I5 COMPLETED 0.6~1.3초·링크 http://localhost/events/5, 발급 요청은 안내만(발급 수 그대로), 다른 회원 사칭 무시, 한도 키 회원별(ip: 없음), mcp-server scale 0 → 0.6초 FAILED/LLM_UNAVAILABLE/retryable, 목록 200 → scale 1 |
+| J 챗봇 창 |✓ | 2026-11-28 |
 | K MCP (port-forward, 선택) | | |
 | L 이벤트 채팅 |✓ | L1~L7·L10·L11 ✓ 2026-11-27 브라우저(http://localhost). L8·L9 ✓ 2026-11-27 (scale 0 → 두 창 "다시 연결하는 중…" 유지·목록 200·지난 대화 502 / scale 2 → 47초 뒤 Ready, 새로고침 없이 자동 재연결·티켓 재요청·대화 OK) |
 | M2~M3 채팅 Pod 하나 삭제·서버 간 전달 |✓ | 2026-11-27 창 A·B를 다른 Pod에 붙여(Pod별 /proc/net/tcp 연결 수로 확인) 대화 → B의 Pod 삭제 → B만 재연결, A 유지, 끊긴 사이 메시지 보임. 연결 분배는 무작위라 B 새로고침 3번 모두 같은 Pod → A의 Pod 라벨을 잠깐 바꿔 Service에서 빼는 방법으로 갈라 놓음 |
-| M4 발급 중 rolling update | | |
+| M4 발급 중 rolling update |✓ | 2026-11-28 시험 회원 200명이 0.8초마다 발급(이벤트 수량 100) + 조회 루프 3개를 210초 거는 중 15초째 `rollout restart`(교체 25초).<br>**1차(keepalive 없음)**: 교체 중 5xx 0이었지만 부하 85초째부터 게이트웨이 502 약 9,950건(발급 23건 포함) — nginx `connect() failed (99: Address not available)`, 요청마다 새 연결 → TIME_WAIT 약 1만 개로 임시 포트(32768~60999) 고갈. 백엔드엔 안 닿아 정합성 영향 없음.<br>**2차(upstream keepalive 32, timeout 15s, keepalive_time 1m)**: 조회 395,735건·발급 200건 **5xx 0**, nginx error 0, TIME_WAIT 270~400(1차 약 1만), 처리량 약 1.9배(1차 212k). 발급 100 = 수량, 나머지 SOLD_OUT, 대조 API consistent. 두 번 모두 시험 데이터 삭제 |
 | M5 ShedLock |✓ | 2026-11-27 (8-5) 2대에서 타임아웃 정리 2분간 5회 모두 한 Pod(locked_by), 사라진 Pod의 잠금은 lock_until 뒤 다른 Pod가 이어받음 |
-| M6 상세 캐시 | | |
+| M6 상세 캐시 |✓ | 2026-11-28 F5 연타로 HIT. 화면 3초 자동 조회만 보면 EXPIRED(1초 캐시가 지난 뒤 — 정상), curl 연속 4회 EXPIRED → HIT ×3 |
