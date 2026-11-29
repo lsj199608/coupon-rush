@@ -254,8 +254,9 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
       **이미 클러스터가 있는 PC는 coupon-api·web-chat-service·frontend 이미지를 다시 빌드**(ShedLock·graceful 설정, 게이트웨이 keepalive) 후 apply + 같은 태그라
       `kubectl rollout restart deploy/{앱}` — V10(shedlock)이 기동 때 적용된다.
       2026-11-27 노트북 PC(i5-8250U, 19.9GB)는 .wslconfig memory=12GB·processors=8, 앱 기동 50~120초(느림 — "여러 대 (8-5)" 메모)
-  - [ ] 8-7~) AWS EKS 배포 — docs/aws-deploy.md. 2026-11-29: 파일 작성 1~3단계 완료(eksctl 설정, overlays/aws, 게이트웨이 TLS 분리 — 로컬 클러스터 회귀 확인),
-        다음 4단계(cert-manager 설정) → 5단계(aws-setup/teardown 스크립트). **AWS에는 아직 아무것도 만들지 않음.**
+  - [ ] 8-7~) AWS EKS 배포 — docs/aws-deploy.md. 2026-11-29: 파일 작성 1~5단계 완료(eksctl 설정, overlays/aws, 게이트웨이 TLS 분리 — 로컬 클러스터 회귀 확인, cert-manager 발급자·인증서,
+        aws-setup/teardown 스크립트 — 구문·안전 확인만). 다음: 사용자 확인 후 실제 실행(eksctl create → aws-setup → 확인 → aws-teardown).
+        ⚠ 클러스터는 항상 aws-teardown.ps1로 지운다(바로 eksctl delete 하면 NLB·EBS가 남아 요금). **AWS에는 아직 아무것도 만들지 않음.**
         PC 준비: AWS CLI·eksctl·Helm(winget), `aws login --region ap-southeast-2`(구글 계정, 임시 자격 증명) — 다른 PC는 같은 설치·로그인 필요
 - [ ] 9. Spring Batch — 2026-11-22 결정: 후보 ①(종료된 이벤트 결과 집계), 별도 모듈 coupon-batch. 아래 "Spring Batch 계획 (E)"
 - [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤

@@ -11,6 +11,8 @@
 #   - Namespace: kustomization 에 넣으면 `kubectl delete -k` 가 네임스페이스와 PVC(데이터)까지 지운다
 #
 # ⚠ 이 파일은 BOM 있는 UTF-8 로 저장한다 (PowerShell 5.1 은 BOM 이 없으면 한글을 ANSI 로 읽어 깨진다 — 7단계 C3 메모)
+# AWS(8-7)에서는 aws-setup.ps1 이 지금 kubectl 문맥(EKS)을 확인한 뒤 -NoNextHint 로 이 스크립트를 부른다 (같은 Secret·ConfigMap)
+param([switch] $NoNextHint)
 $ErrorActionPreference = 'Stop'
 
 $namespace = 'coupon-rush'
@@ -104,4 +106,5 @@ $initDir = Join-Path $infra 'postgres'   # 변수로: --from-file=(식) 은 Powe
 kubectl create configmap postgres-init -n $namespace "--from-file=$initDir" --dry-run=client -o yaml | kubectl apply -f -
 if ($LASTEXITCODE -ne 0) { throw 'ConfigMap postgres-init 생성 실패' }
 
-Write-Host "준비 완료 (네임스페이스 $namespace). 다음: kubectl apply -k infra/k8s/overlays/local"
+if ($NoNextHint) { Write-Host "Secret·ConfigMap 준비 완료 (네임스페이스 $namespace)" }
+else { Write-Host "준비 완료 (네임스페이스 $namespace). 다음: kubectl apply -k infra/k8s/overlays/local" }

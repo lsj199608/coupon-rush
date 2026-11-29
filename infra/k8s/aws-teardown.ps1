@@ -1,0 +1,89 @@
+﻿# AWS EKS 지우기 (8-7 5단계) — 백업 → NLB·EBS 를 먼저 지우고 → 클러스터 삭제 → 남은 것 확인
+#   powershell -ExecutionPolicy Bypass -File infra/k8s/aws-teardown.ps1
+# 순서가 중요하다. NLB 는 Load Balancer Controller 가, EBS 디스크는 EBS CSI 드라이버가 "대신" 만들고 지운다 —
+# 둘 다 클러스터 안에 있으므로 **클러스터를 먼저 지우면 지워 줄 주체가 사라져 NLB·디스크가 AWS 에 남고 요금이 계속 나간다.**
+#   (StatefulSet PVC 는 Retain(8-2)이라 Pod 를 지워도 남는다 → 여기서 직접 지운다. DB 는 매번 새로 — docs/aws-deploy.md)
+# ECR 이미지는 남긴다 (월 수십 센트, 다음에 -SkipBuild 로 바로 쓰려고). 다 지우려면 맨 아래 안내
+# ⚠ 이 파일은 BOM 있는 UTF-8 로 저장한다
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'aws-common.ps1')
+[Console]::OutputEncoding = $Utf8NoBom
+
+# ── 0. 안전 확인 ────────────────────────────────────────────────
+Write-Step '0. 안전 확인 (AWS 로그인, kubectl 문맥 = EKS)'
+$null = Assert-EksContext
+
+# ── 1. 인증서 백업 (저장소 밖) ──────────────────────────────────
+Write-Step "1. 인증서 백업 → $CertBackupFile"
+$secretJson = Get-NativeOutput { kubectl get secret gateway-tls -n $Namespace -o json --ignore-not-found }
+if ($secretJson) {
+    $secret = ($secretJson -join "`n") | ConvertFrom-Json
+    # 다른 클러스터에 되돌릴 수 있게 이 클러스터에서만 의미 있는 값은 뺀다 (cert-manager 표시 annotations·labels 는 남김)
+    foreach ($p in 'uid', 'resourceVersion', 'creationTimestamp', 'managedFields', 'ownerReferences') { $secret.metadata.PSObject.Properties.Remove($p) }
+    New-Item -ItemType Directory -Force $CertBackupDir | Out-Null
+    [IO.File]::WriteAllText($CertBackupFile, ($secret | ConvertTo-Json -Depth 20), $Utf8NoBom)
+    Write-Host '백업함 (개인 키 포함 — 이 파일은 git·메신저에 올리지 말 것)'
+} else {
+    Write-Host '인증서 Secret 없음 → 건너뜀'
+}
+
+# ── 2. gateway Service → NLB 삭제 ───────────────────────────────
+Write-Step '2. gateway Service 삭제 → NLB 가 사라질 때까지'
+$lbHost = Get-NativeOutput { kubectl get svc gateway -n $Namespace -o 'jsonpath={.status.loadBalancer.ingress[0].hostname}' --ignore-not-found }
+Invoke-Native 'gateway Service 삭제' { kubectl delete svc gateway -n $Namespace --ignore-not-found --wait=true }
+if ($lbHost) {
+    $gone = $false
+    for ($i = 0; $i -lt 60 -and -not $gone; $i++) {
+        $left = Get-NativeOutput { aws elbv2 describe-load-balancers --query "LoadBalancers[?DNSName=='$lbHost'].LoadBalancerArn" --output text }
+        $gone = [string]::IsNullOrWhiteSpace($left)
+        if (-not $gone) { Start-Sleep -Seconds 5 }
+    }
+    if (-not $gone) { throw "NLB($lbHost)가 5분 안에 안 지워졌습니다. 클러스터를 지우지 않고 멈춥니다 → kubectl logs -n kube-system deploy/aws-load-balancer-controller" }
+    Write-Host 'NLB 삭제됨'
+}
+
+# ── 3. 데이터 저장소 + PVC → EBS 삭제 ───────────────────────────
+Write-Step '3. StatefulSet·PVC 삭제 → EBS 디스크가 사라질 때까지'
+# PVC 는 쓰는 Pod 가 있으면 지워지지 않는다(보호 장치) → Pod 부터
+Invoke-Native 'StatefulSet 삭제' { kubectl delete statefulset --all -n $Namespace --wait=true }
+Invoke-Native 'PVC 삭제' { kubectl delete pvc --all -n $Namespace --wait=true --timeout=300s }
+$pvLeft = $null
+for ($i = 0; $i -lt 60; $i++) {
+    $pvLeft = Get-NativeOutput { kubectl get pv -o 'jsonpath={.items[*].metadata.name}' }
+    if ([string]::IsNullOrWhiteSpace($pvLeft)) { break }
+    Start-Sleep -Seconds 5
+}
+if (-not [string]::IsNullOrWhiteSpace($pvLeft)) { throw "PV 가 5분 안에 안 지워졌습니다($pvLeft). 클러스터를 지우지 않고 멈춥니다 → kubectl describe pv" }
+Write-Host 'PV·EBS 삭제됨'
+
+# ── 4. 클러스터 삭제 ────────────────────────────────────────────
+Write-Step '4. eksctl delete cluster (10~15분)'
+Invoke-Native '클러스터 삭제' { eksctl delete cluster -f (Join-Path $RepoRoot 'infra/eks/cluster.yaml') --wait }
+
+# ── 5. 남은 것 확인 ─────────────────────────────────────────────
+Write-Step '5. 남은 것 확인'
+$clusters = Get-NativeOutput { aws eks list-clusters --query 'clusters' --output text }
+# EBS CSI 드라이버가 만든 디스크에는 PVC 네임스페이스 태그가 붙는다
+$volumes = Get-NativeOutput { aws ec2 describe-volumes --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$Namespace" --query 'Volumes[].VolumeId' --output text }
+# Load Balancer Controller 가 만든 로드밸런서에는 클러스터 태그가 붙는다
+$lbs = Get-NativeOutput { aws resourcegroupstaggingapi get-resources --resource-type-filters elasticloadbalancing:loadbalancer --tag-filters "Key=elbv2.k8s.aws/cluster,Values=$ClusterName" --query 'ResourceTagMappingList[].ResourceARN' --output text }
+
+$ok = $true
+if ($clusters -match "\b$ClusterName\b") { Write-Warning "EKS 클러스터가 아직 있습니다: $clusters"; $ok = $false }
+if (-not [string]::IsNullOrWhiteSpace($volumes)) { Write-Warning "EBS 디스크가 남았습니다: $volumes`n  → aws ec2 delete-volume --volume-id <ID>"; $ok = $false }
+if (-not [string]::IsNullOrWhiteSpace($lbs)) {
+    # 태그 조회는 삭제 직후 몇 분간 지운 것도 보여 줄 수 있다 → 실제로 있는지 한 번 더
+    foreach ($arn in ($lbs -split '\s+' | Where-Object { $_ })) {
+        if (Get-NativeOutput { aws elbv2 describe-load-balancers --load-balancer-arns $arn --query 'LoadBalancers[0].LoadBalancerName' --output text }) {
+            Write-Warning "로드밸런서가 남았습니다: $arn`n  → aws elbv2 delete-load-balancer --load-balancer-arn $arn"; $ok = $false
+        }
+    }
+}
+
+# kubectl 문맥을 로컬로 되돌린다 (지운 클러스터를 가리킨 채로 두지 않게)
+if (Get-NativeOutput { kubectl config get-contexts docker-desktop -o name }) { Invoke-Native 'kubectl 문맥 되돌리기' { kubectl config use-context docker-desktop } }
+
+Write-Host ''
+if ($ok) { Write-Host '정리 완료 — 클러스터·NLB·EBS 디스크 없음. 남은 것: ECR 이미지(월 수십 센트)' -ForegroundColor Green }
+else { Write-Host '⚠ 위 경고의 리소스를 지우세요 (남아 있으면 요금이 나간다). 콘솔 청구 화면에서도 확인' -ForegroundColor Yellow }
+Write-Host "  ECR 까지 지우기: foreach (`$n in 'coupon-api','llm-service','mcp-server','web-chat-service','frontend') { aws ecr delete-repository --repository-name coupon-rush/`$n --force --region $Region }"

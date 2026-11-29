@@ -3,7 +3,7 @@
 로컬 Kubernetes(Docker Desktop, 8-0~8-6)에서 끝까지 동작시킨 매니페스트를 AWS EKS에 올린다.
 **공부할 때만 켜고 끝나면 지운다.** 진행 상황 요약은 CLAUDE.md "진행 상황 8", 이 문서는 설계·순서·남은 일.
 
-- 상태 (2026-11-29): 파일 작성 1~3단계 완료, 4~5단계 남음. **AWS에는 아직 아무것도 만들지 않았다** (조회 명령만 실행).
+- 상태 (2026-11-29): 파일 작성 1~5단계 완료. **AWS에는 아직 아무것도 만들지 않았다** (조회 명령만 실행). 다음: 사용자 확인 후 실행(4장).
 
 ## 1. 결정 (2026-11-29)
 
@@ -50,8 +50,8 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
 | 1 | `infra/eks/cluster.yaml` | ✅ | eksctl 클러스터 설정: 시드니, 1.37, AZ 2개, NAT 없음, t3.large × 2(온디맨드, AL2023, gp3 30GB), 애드온(vpc-cni **enableNetworkPolicy**, coredns, kube-proxy, eks-pod-identity-agent, aws-ebs-csi-driver), Load Balancer Controller Pod Identity |
 | 2 | `infra/k8s/overlays/aws/` (kustomization, storageclass, gateway-service) | ✅ | 이미지 → ECR, Deployment imagePullPolicy Always, 기본 StorageClass gp3(WaitForFirstConsumer, 암호화, Delete — EKS 1.30+는 기본 StorageClass가 없어 PVC가 Pending), 주소 설정 https 도메인 + AUTH_COOKIE_SECURE, gateway Service → NLB 80/443 |
 | 3 | `frontend/nginx/` 분리 + `overlays/aws/gateway/default.conf`, `gateway-deployment.yaml`, `acme-solver-service.yaml` | ✅ | 아래 "게이트웨이 TLS" |
-| 4 | `infra/k8s/aws/cert-manager/` (cluster-issuers, certificate) | ⬜ | 발급자 letsencrypt-staging / letsencrypt-prod(HTTP-01), Certificate `couponrush.duckdns.org` → Secret `gateway-tls`. overlay와 따로 두는 이유: cert-manager를 설치한 뒤에야 Certificate 종류를 알아듣는다 |
-| 5 | `infra/k8s/aws-setup.ps1`, `aws-teardown.ps1` | ⬜ | 아래 "실행 순서". 새 env `DUCKDNS_TOKEN` → infra/.env.example·README 환경변수 표 |
+| 4 | `infra/k8s/aws/cert-manager/` (cluster-issuers, certificate, kustomization) | ✅ | 아래 "인증서 (4단계)" |
+| 5 | `infra/k8s/aws-common.ps1`, `aws-setup.ps1`, `aws-teardown.ps1` (+ local-setup.ps1 `-NoNextHint`) | ✅ | 아래 "스크립트 (5단계)"·"실행 순서". 새 env `DUCKDNS_TOKEN` → infra/.env.example·README |
 
 ### 게이트웨이 TLS (3단계)
 - 이미지는 로컬·AWS 같은 것. `frontend/nginx/`를 세 조각으로: `gateway-http.conf`(캐시 저장소·Connection map·upstream, http 단계), `gateway-routes.conf`(location 전부),
@@ -59,7 +59,7 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
 - **인증서 경로에 변수**(`ssl_certificate $tls_dir/tls.crt`, `map $host $tls_dir`): 변수가 있으면 nginx가 시작할 때 파일을 확인하지 않고 TLS 접속마다 읽는다
   → ① 인증서가 없어도(첫 배포) nginx가 떠서 HTTP-01 확인을 받을 수 있고 ② cert-manager가 Secret을 갱신해도 reload가 필요 없다. 대가: 접속마다 파일 읽기(이 규모에선 무시).
   Secret 마운트는 `optional: true` — 생기면 kubelet이 약 1분 안에 채운다.
-- **HTTP-01 연결**: 보통은 Ingress 컨트롤러가 solver Pod로 연결하지만 입구가 직접 만든 nginx라서, 라벨 `acme.cert-manager.io/http01-solver: "true"`를 고르는 고정 Service
+- **HTTP-01 연결**: 보통은 Ingress 컨트롤러가 solver Pod로 연결하지만 입구가 직접 만든 nginx라서, solver Pod 라벨(`app.kubernetes.io/name: acme-http-solver`, 4단계 podTemplate)을 고르는 고정 Service
   `acme-http-solver:8089`를 두고 nginx가 `/.well-known/acme-challenge/`를 넘긴다. 이 Service가 없으면 nginx가 기동 때 이름을 못 풀어 멈춘다 → 늘 둔다.
 - 443 서버에서는 `$scheme` = https → `X-Forwarded-Proto` https → coupon-api가 OAuth 복귀 주소를 https로 만든다.
 - HSTS는 인증서가 잘 붙는 걸 확인한 **뒤에** (너무 일찍 넣으면 브라우저가 https만 고집해 되돌리기 번거롭다).
@@ -67,6 +67,43 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
   acme 502(solver 없음), https 실패 + nginx 유지 / 재시작 없이 인증서 파일을 넣자 다음 접속부터 https 200(TLS 1.3), /internal → SPA, 보안 헤더·버전 숨김.
   로컬 클러스터 게이트웨이를 새 이미지로 rollout restart → 경로·캐시 HIT·지난 대화·OAuth redirect_uri·WebSocket 101 그대로.
   (검사 메모: Git Bash에서 `openssl -subj "/CN=…"`은 경로로 바뀐다 → `MSYS_NO_PATHCONV=1`)
+
+### 인증서 (4단계)
+- **cert-manager v1.21.3** (2026-11-29 GitHub 최신 릴리스, 공식 `cert-manager.yaml` 하나를 버전 고정 주소로 적용 — 5단계 스크립트). Pod 3개(controller·webhook·cainjector), 메모리 합 약 100~200MB.
+  필드 이름은 이 릴리스의 CRD 스키마에서 확인함. 버전을 올리면 릴리스 노트를 볼 것.
+- 흐름: Certificate → Let's Encrypt 주문 → 확인 토큰 → solver Pod → (cert-manager self-check: 클러스터 안에서 도메인으로 접속) → Let's Encrypt 확인 → Secret `gateway-tls` → solver 삭제. 만료 30일 전 갱신.
+- overlay와 따로 두는 이유: ClusterIssuer·Certificate는 cert-manager가 추가하는 리소스 종류라 **설치하고 준비된 뒤에야** 적용할 수 있다.
+- 발급자 `letsencrypt-staging`(연습, 브라우저가 안 믿음) / `letsencrypt-prod`(주 5회 한도). Certificate는 staging으로 시작 → 확인되면 `issuerRef.name`만 prod로 바꿔 재적용.
+- **이메일 없음**: Let's Encrypt가 2025년에 만료 알림 메일을 끝내 선택 항목, 넣으면 git에 개인 이메일이 올라간다.
+- **solver `ingressClassName: none`**: HTTP-01 solver는 확인 때 Ingress 리소스도 만든다. 클래스를 alb로 두거나 비우면 AWS Load Balancer Controller가 그 Ingress를 보고
+  **ALB를 새로 만들 수 있다(요금)** → 어떤 컨트롤러도 맡지 않는 이름. `serviceType: ClusterIP`(기본 NodePort는 노드 포트를 엶).
+- solver Pod 라벨은 podTemplate로 **우리가 정한 `app.kubernetes.io/name: acme-http-solver`** → 고정 Service가 이걸로 고른다(cert-manager 내부 라벨은 버전에 따라 바뀔 수 있음).
+- 키: ECDSA P-256, 갱신 때 개인 키도 새로(rotationPolicy Always).
+- 백업한 Secret을 되돌리면 cert-manager가 붙인 표시(발급자·도메인)가 함께 있어 "맞는 인증서가 이미 있다"고 보고 새로 발급하지 않는다 → 주 5회 한도를 아낀다.
+- 위험: ① self-check가 클러스터 안에서 NLB 공인 IP로 나간다 — 클라이언트 IP 보존 NLB는 같은 대상이 자기에게 접속(헤어핀)하면 안 되는 알려진 문제.
+  cert-manager Pod ≠ 게이트웨이 Pod라 괜찮을 것으로 보지만 미확인 → 막히면 Certificate Pending, `kubectl describe challenge -n coupon-rush`로 원인.
+  ② DuckDNS 등록 직후엔 옛 IP가 보일 수 있다(TTL 60초) → 등록하고 1~2분 뒤 Certificate 적용.
+- 확인(배포 없이): `kubectl kustomize` 통과. 실제 발급은 클러스터가 생긴 뒤.
+
+### 스크립트 (5단계)
+- `aws-common.ps1`: 두 스크립트가 같이 쓰는 값(클러스터·리전·도메인·버전 — **cert-manager v1.21.3, Load Balancer Controller 차트 3.7.0(앱 v3.7.0)**, 2026-11-29 최신)과 함수.
+  - **안전 확인 `Assert-EksContext`**: AWS 로그인 + 클러스터 ACTIVE + kubectl 문맥이 EKS coupon-rush(eksctl 이름 또는 ARN)인지. docker-desktop이면 멈춘다
+    (local-setup.ps1·kubectl apply는 지금 문맥에 적용되므로 로컬 클러스터 사고 방지).
+  - `Invoke-Native`: PowerShell 5.1은 Stop 설정에서 네이티브 명령의 stderr(docker·helm 진행 메시지 포함)를 오류로 바꿔 멈춘다 → 실행 동안만 Continue, 성공은 종료 코드로.
+  - `AWS_PAGER=''`(aws CLI가 less로 멈추지 않게).
+- **클러스터 생성은 스크립트에 넣지 않는다** — 가장 비싸고 오래 걸리는 일이라 사람이 확인하고 실행(`eksctl create cluster`).
+- setup 주의점: Load Balancer Controller·cert-manager는 **웹훅이 준비된 뒤에** Service·Certificate를 만든다(아니면 "failed calling webhook"). 컨트롤러는 replicaCount 1,
+  ServiceAccount는 eksctl Pod Identity가 만든 것(`serviceAccount.create=false`). overlay는 `kubectl kustomize -o 파일` → 치환 → `kubectl apply -f 파일`
+  (PowerShell 파이프를 거치면 nginx 설정의 한글이 `?`로 깨짐 — 가짜 계정 ID로 확인함). ECR은 scanOnPush + 태그 없는 이미지 1일 뒤 삭제 규칙.
+  NLB 이름 → IP는 공용 DNS(8.8.8.8)에 직접, DuckDNS 갱신 후 공용 DNS가 새 IP를 볼 때까지 기다린 뒤 Certificate. 토큰이 든 주소는 출력하지 않는다.
+- **teardown이 PVC까지 지우는 이유**: StatefulSet PVC가 Retain(8-2, 로컬 데이터 보호)이라 Pod를 지워도 남는다. PVC를 둔 채 클러스터를 지우면 Kubernetes 기록(PVC·PV)이
+  클러스터와 함께 사라질 뿐 EBS 드라이버가 AWS에 "디스크 지워"를 요청하지 않아 **EBS가 고아로 남는다**(NLB와 같은 구조). → StatefulSet → PVC 삭제 → PV가 0개가 될 때까지 기다린 뒤 클러스터 삭제.
+  NLB·PV가 5분 안에 안 사라지면 클러스터를 지우지 않고 멈춘다. 끝에 EKS·EBS(태그 `kubernetes.io/created-for/pvc/namespace`)·로드밸런서(태그 `elbv2.k8s.aws/cluster`) 남은 것 조회,
+  kubectl 문맥을 docker-desktop으로 되돌림.
+- 인증서 백업: `%USERPROFILE%\.coupon-rush\gateway-tls.json` (저장소 밖 — 개인 키). 클러스터 고유 값(uid·resourceVersion 등)은 빼고 cert-manager 표시는 남긴다.
+- staging → prod: 스크립트 옵션이 아니라 **certificate.yaml을 고쳐 커밋**. 옵션으로 바꾸면 백업한 prod 인증서와 파일의 staging 설정이 어긋나 cert-manager가 staging으로 다시 발급한다.
+- 확인(배포 없이, 2026-11-29): 네 파일 PowerShell 구문 검사 통과(BOM 있는 UTF-8). docker-desktop 문맥 + EKS 없음에서 setup·teardown 모두 0단계에서 멈추고 문맥 그대로.
+  **실제 동작(ECR·Helm·NLB·DuckDNS·발급·삭제)은 클러스터를 만든 뒤 처음 확인한다.**
 
 ## 4. 실행 순서 (5단계 스크립트가 할 일)
 

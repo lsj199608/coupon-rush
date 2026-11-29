@@ -262,6 +262,7 @@ http://localhost:5173 에 접속합니다. 프론트엔드에는 환경변수가
 | `MCP_SERVICE_TOKEN` | (없음 = 꺼짐) | 챗봇 서버(llm-service) → mcp-server 서비스 인증 값(`X-Mcp-Service-Token`). **비밀값**, mcp-server·llm-service가 같은 값을 읽음. 없으면 챗봇 질문이 실패(LLM_UNAVAILABLE). 사람이 Claude Code로 쓸 때는 필요 없음 |
 | `MCP_SERVER_URL` | `http://localhost:8082/mcp` | 챗봇(llm-service)이 도구를 부르는 mcp-server 주소 |
 | `INTERNAL_API_TOKEN` | (없음 = 꺼짐) | mcp-server → coupon-api 내부 API(`/internal/**`) 인증 값(`X-Internal-Token`). **비밀값**, coupon-api·mcp-server가 같은 값을 읽음. `MCP_SERVICE_TOKEN`과 다르게 |
+| `DUCKDNS_TOKEN` | (없음) | AWS 배포 때만. duckdns.org 로그인 화면의 token — `infra/k8s/aws-setup.ps1`이 `couponrush.duckdns.org`를 NLB IP로 갱신. **비밀값**, 앱·클러스터에는 넣지 않음 |
 
 `.env`는 기동할 때만 읽습니다. 값을 바꾸면 `bootRun`(포트·DB 값이면 `docker compose`도)을 다시 시작하세요.
 
@@ -306,6 +307,24 @@ kubectl get pods -n coupon-rush                                      # 8개 모�
 - `.env` 값을 바꿨으면 `local-setup.ps1`을 다시 실행한 뒤 같은 rollout restart
 - 내리기: `kubectl delete -k infra/k8s/overlays/local` (데이터는 PVC에 남음). 데이터까지 지우기: `kubectl delete pvc -n coupon-rush --all`
 - 관리자 만들기: `kubectl exec -it postgres-0 -n coupon-rush -- psql -U <POSTGRES_USER> -d <POSTGRES_DB>` 에서 `UPDATE users SET role='ADMIN' WHERE id=<내 id>;` 후 다시 로그인
+
+## AWS EKS로 실행 (8단계, 공부할 때만 켜고 지우기)
+
+결정·구조·비용은 [docs/aws-deploy.md](docs/aws-deploy.md). **켜 둔 동안 시간당 약 $0.35~0.40** (시드니, 2026-11 추정).
+
+준비(처음 한 번): AWS CLI·eksctl·Helm 설치(`winget install Amazon.AWSCLI`, `eksctl.eksctl`, `Helm.Helm`), `aws login --region ap-southeast-2`,
+`infra/.env`에 `DUCKDNS_TOKEN`, 소셜 로그인 콘솔에 `https://couponrush.duckdns.org/login/oauth2/code/{kakao|naver|google}`. Docker Desktop 실행(이미지 빌드).
+
+```powershell
+eksctl create cluster -f infra/eks/cluster.yaml                       # 15~20분 — 여기서부터 요금
+powershell -ExecutionPolicy Bypass -File infra/k8s/aws-setup.ps1      # ECR·이미지·컨트롤러·앱·DuckDNS·인증서 (이미지 그대로면 -SkipBuild)
+# … https://couponrush.duckdns.org 에서 확인 …
+powershell -ExecutionPolicy Bypass -File infra/k8s/aws-teardown.ps1   # 인증서 백업 → NLB·EBS 먼저 삭제 → 클러스터 삭제 → 남은 것 확인
+```
+
+- **클러스터를 `eksctl delete cluster`로 바로 지우지 말 것** — NLB·EBS 디스크가 AWS에 남아 요금이 계속 나간다. 항상 aws-teardown.ps1로.
+- 인증서는 처음엔 staging(브라우저 경고). 발급이 되면 `infra/k8s/aws/cert-manager/certificate.yaml`을 `letsencrypt-prod`로 바꾸고 setup을 다시 실행.
+- 인증서 백업은 `%USERPROFILE%\.coupon-rush\gateway-tls.json`(개인 키 포함, 저장소 밖). 다음 클러스터에서 되돌려 Let's Encrypt 발급 한도(주 5회)를 아낀다.
 
 ### DBeaver 등 DB 도구로 클러스터 DB 보기
 

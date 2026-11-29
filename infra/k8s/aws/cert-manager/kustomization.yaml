@@ -1,0 +1,8 @@
+# cert-manager 설정 (8-7 4단계) — cert-manager 를 설치하고 준비된 뒤에 적용한다 (ClusterIssuer·Certificate 는 cert-manager 가 추가하는 리소스 종류라
+# 설치 전에는 클러스터가 모른다). 그래서 overlays/aws 와 따로 둔다. 순서는 infra/k8s/aws-setup.ps1.
+#   kubectl apply -k infra/k8s/aws/cert-manager
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cluster-issuers.yaml
+  - certificate.yaml
