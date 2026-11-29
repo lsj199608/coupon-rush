@@ -1,0 +1,62 @@
+# AWS EKS (8단계 8-7) — base 에서 AWS 에서 달라지는 것만 덮어쓴다
+#   적용은 infra/k8s/aws-setup.ps1 로 (ACCOUNT_ID 를 실제 계정 ID 로 바꿔 kubectl apply). 계정 ID 를 git 에 올리지 않으려고
+#   결과 미리보기(무료): kubectl kustomize infra/k8s/overlays/aws
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# base 의 namespace 는 base 리소스에만 붙는다 → overlay 에서 새로 만드는 Service·ConfigMap 도 coupon-rush 로 (StorageClass 는 네임스페이스 없는 리소스라 건너뜀)
+namespace: coupon-rush
+resources:
+  - ../../base
+  - storageclass.yaml
+  - acme-solver-service.yaml
+
+# 이미지: 로컬 이름 → ECR 주소. 태그 aws 하나를 다시 push 하며 쓴다 (그래서 아래 imagePullPolicy Always)
+images:
+  - name: coupon-rush/coupon-api
+    newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/coupon-api
+    newTag: aws
+  - name: coupon-rush/llm-service
+    newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/llm-service
+    newTag: aws
+  - name: coupon-rush/mcp-server
+    newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/mcp-server
+    newTag: aws
+  - name: coupon-rush/web-chat-service
+    newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/web-chat-service
+    newTag: aws
+  - name: coupon-rush/frontend
+    newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/frontend
+    newTag: aws
+
+# 브라우저 주소가 http://localhost → https://couponrush.duckdns.org (behavior merge = base 값 중 이것만 바꿈)
+configMapGenerator:
+  - name: coupon-api-config
+    behavior: merge
+    literals:
+      - FRONTEND_OAUTH2_REDIRECT_URI=https://couponrush.duckdns.org/oauth/callback
+      - AUTH_COOKIE_SECURE=true          # https 라서 refresh 쿠키에 Secure
+  - name: mcp-server-config
+    behavior: merge
+    literals:
+      - APP_MCP_FRONTENDBASEURL=https://couponrush.duckdns.org   # 챗봇 답의 이벤트 링크
+  - name: web-chat-service-config
+    behavior: merge
+    literals:
+      - APP_WEBCHAT_ALLOWEDORIGINS=https://couponrush.duckdns.org
+  # AWS 용 nginx server 설정 (8080 http + 8443 https) — 게이트웨이의 /etc/nginx/conf.d 를 덮어쓴다
+  - name: gateway-nginx
+    files:
+      - default.conf=gateway/default.conf
+
+patches:
+  # 앱 Deployment 5개(컨테이너 하나씩) 모두 — 같은 태그를 다시 push 해도 새로 받게
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Always
+  # 입구를 NLB 로 (아래 파일)
+  - path: gateway-service.yaml
+  # https 포트·AWS nginx 설정·인증서 (아래 파일)
+  - path: gateway-deployment.yaml

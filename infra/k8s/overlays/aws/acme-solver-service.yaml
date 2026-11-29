@@ -1,0 +1,14 @@
+# cert-manager HTTP-01 solver Pod 로 가는 고정 이름 Service — 게이트웨이 nginx 가 /.well-known/acme-challenge/ 를 여기로 넘긴다.
+# 보통은 Ingress 컨트롤러가 하는 연결인데, 입구가 직접 만든 nginx 라서 직접 둔다. solver 가 없을 때(평소)는 엔드포인트 없음 → 502 (확인 때만 쓰는 경로)
+# 이 Service 가 없으면 nginx 가 기동 때 이름을 못 풀어 멈춘다 → 늘 있어야 한다
+apiVersion: v1
+kind: Service
+metadata:
+  name: acme-http-solver
+spec:
+  selector:
+    acme.cert-manager.io/http01-solver: "true"
+  ports:
+    - name: http
+      port: 8089
+      targetPort: 8089

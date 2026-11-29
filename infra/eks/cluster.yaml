@@ -1,0 +1,48 @@
+# EKS 클러스터 (8단계 8-7). 만들기: eksctl create cluster -f infra/eks/cluster.yaml / 지우기: eksctl delete cluster -f infra/eks/cluster.yaml
+# 공부할 때만 켜고 끝나면 지운다 — 켜 둔 동안 시간당 약 $0.35~0.40 (시드니, 2026-11-29 추정)
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: coupon-rush
+  region: ap-southeast-2        # 새 가입 방식 프로젝트가 시드니에 묶여 있음 (서울은 유료 플랜 + 고급 기능)
+  version: "1.37"               # 시드니 기본 버전 (2026-11-29 확인: aws eks describe-cluster-versions)
+
+# EKS는 가용 영역(AZ)이 최소 2개 필요. 2개로 고정 — EBS 디스크는 AZ에 묶이므로 영역이 적을수록 단순하다
+availabilityZones: ["ap-southeast-2a", "ap-southeast-2b"]
+
+vpc:
+  nat:
+    gateway: Disable            # NAT 안 만듦(시간당 약 $0.06 + 데이터 요금). 노드는 공개 서브넷 + 보안 그룹
+
+iam:
+  # Pod Identity: Pod에 AWS 권한을 주는 방식 (Load Balancer Controller가 NLB를 만들 권한)
+  podIdentityAssociations:
+    - namespace: kube-system
+      serviceAccountName: aws-load-balancer-controller
+      createServiceAccount: true
+      wellKnownPolicies:
+        awsLoadBalancerController: true
+
+addons:
+  - name: vpc-cni               # Pod 네트워크. NetworkPolicy를 실제로 지키게 켬 (Docker Desktop에선 안 지켜졌음)
+    configurationValues: '{"enableNetworkPolicy": "true"}'
+  - name: coredns
+  - name: kube-proxy
+  - name: eks-pod-identity-agent
+  - name: aws-ebs-csi-driver    # PVC → EBS 디스크
+    useDefaultPodIdentityAssociations: true
+
+addonsConfig:
+  autoApplyPodIdentityAssociations: true
+
+managedNodeGroups:
+  - name: workers
+    instanceType: t3.large      # 8GB / 2 vCPU, 노드당 Pod 최대 35
+    amiFamily: AmazonLinux2023
+    desiredCapacity: 2
+    minSize: 2
+    maxSize: 2
+    volumeSize: 30              # 노드 자체 디스크(GB) — 이미지 5개 + OS
+    volumeType: gp3
+    # spot: true                # 온디맨드로 시작. 나중에 노드 회수 실험 때 켜기

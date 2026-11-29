@@ -1,0 +1,15 @@
+# EBS gp3 디스크를 기본 StorageClass 로 (EKS 1.30+ 는 기본 StorageClass 가 없어 PVC 가 Pending 이 된다)
+# Postgres·Redis·Kafka PVC 는 storageClassName 을 안 적어서 기본값을 쓴다 → base 를 안 고쳐도 됨
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com           # 1단계 addons 의 aws-ebs-csi-driver
+parameters:
+  type: gp3
+  encrypted: "true"
+reclaimPolicy: Delete                   # 클러스터를 지우면 디스크도 지움 (2026-11-29 결정: DB 는 매번 새로)
+volumeBindingMode: WaitForFirstConsumer # Pod 가 뜰 노드의 가용 영역(AZ)을 보고 디스크를 만든다 — EBS 는 AZ 에 묶임
+allowVolumeExpansion: true

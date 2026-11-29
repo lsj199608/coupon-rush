@@ -26,7 +26,7 @@ RUN apk upgrade --no-cache \
     && chown -R nginx:nginx /var/cache/nginx \
     && rm /etc/nginx/conf.d/default.conf
 COPY nginx/default.conf /etc/nginx/conf.d/default.conf
-COPY nginx/proxy-headers.conf nginx/security-headers.conf /etc/nginx/snippets/
+COPY nginx/proxy-headers.conf nginx/security-headers.conf nginx/gateway-http.conf nginx/gateway-routes.conf /etc/nginx/snippets/
 COPY --from=build /app/dist /usr/share/nginx/html
 USER nginx
 

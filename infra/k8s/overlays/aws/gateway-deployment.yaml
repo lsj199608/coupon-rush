@@ -1,0 +1,28 @@
+# 게이트웨이 Deployment 에 https 추가 — 8443 포트, AWS 용 nginx 설정(ConfigMap), 인증서(Secret, 처음엔 없음)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  template:
+    spec:
+      containers:
+        - name: gateway
+          ports:
+            - name: https
+              containerPort: 8443
+          volumeMounts:
+            - name: nginx-conf        # 이미지의 conf.d(로컬 default.conf)를 통째로 가린다
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+            - name: tls               # cert-manager 가 만드는 Secret (4단계 Certificate)
+              mountPath: /etc/nginx/tls
+              readOnly: true
+      volumes:
+        - name: nginx-conf
+          configMap:
+            name: gateway-nginx       # kustomization 의 configMapGenerator (이름 뒤 해시는 Kustomize 가 맞춰 줌)
+        - name: tls
+          secret:
+            secretName: gateway-tls
+            optional: true            # 아직 없어도 Pod 가 뜬다 — 생기면 kubelet 이 약 1분 안에 파일을 채움
