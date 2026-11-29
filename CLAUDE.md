@@ -11,7 +11,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 - Message Queue: Kafka
 - Auth: Spring Security OAuth2 Client (카카오/네이버/구글) + JWT
 - Frontend: React + Vite + TypeScript, TanStack Query
-- Infra: Docker Compose (로컬), 8단계에서 AWS + Kubernetes 배포 (방식 미정 — 아래 진행 상황 8)
+- Infra: Docker Compose (로컬), 8단계에서 AWS EKS 배포 (2026-11-29 결정: EKS + DuckDNS + NLB + cert-manager — 아래 진행 상황 8, 10단계에서 도메인 + ALB + ACM)
 - LLM: Anthropic 공식 Java SDK (com.anthropic:anthropic-java, llm-service에만). 처음엔 Spring AI 예정이었으나 7단계에서 변경 —
   구조화된 출력·거절(stop_reason=refusal)·사용 토큰·상태코드별 예외를 SDK가 그대로 제공해 재시도·서킷·예산 판정이 정확해서
 
@@ -39,7 +39,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 7. LLM 기능 (이벤트 문구 생성 → 자연어 검색 → 챗봇) + WebSocket 채팅방(D)
 8. AWS + Kubernetes 배포 (2026-11-24 순서 변경: Spring Batch보다 먼저)
 9. Spring Batch (종료된 이벤트 결과 집계)
-10. Postgres만 AWS RDS로 옮기기 (2026-11-24 결정, Spring Batch 다음 — 마지막)
+10. 관리형으로 옮기기 (Spring Batch 다음 — 마지막): ① 도메인 + ALB + ACM (2026-11-29 결정) ② Postgres만 AWS RDS로 (2026-11-24 결정)
 
 ## 진행 상황
 작업 단계가 끝날 때마다 이 섹션을 갱신하고 함께 커밋한다. (여러 PC에서 이어서 작업하기 위함)
@@ -202,7 +202,8 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
       ② 이미지: redis 7.4-alpine(1C/6H, alpine zlib·openssl) → **8.12-alpine**(0C/4H). kafka 3.9.1(9C/85H, 오래된 JRE 기본 이미지)은 **3.9.x 유지 결정**
          (4.4.0은 2C/15H — 메이저 업그레이드라 보류, 8단계 이후 재검토). pgvector pg17(4C/30H) Critical은 전부 gosu(시작 때만 쓰는 Go 바이너리)의 Go stdlib — 새 이미지 없음, 관찰
       ③ Node.js: 이 PC v26.13.0 → 2026-11-10 보안 릴리스 v26.13.1 있음 → 사용자가 직접 업데이트
-- [ ] 8. AWS + Kubernetes 배포 — 2026-11-24 결정: Spring Batch보다 먼저. **방식 미정**, 후보:
+- [ ] 8. AWS + Kubernetes 배포 — 2026-11-24 결정: Spring Batch보다 먼저. **2026-11-29 결정: EKS + DuckDNS + NLB(Elastic IP) + cert-manager** — 아래 "AWS 배포 계획 (8-7~)" 메모.
+      (아래는 결정 전 후보 비교 기록)
       EKS(클러스터만 시간당 $0.10 ≈ 월 $73, 노드·ALB·NAT 포함 24시간이면 약 $150~200 → 공부할 때만 켜고 지우기) /
       EC2 + k3s(같은 kubectl·매니페스트, 약 $40~70) / 로컬 Kubernetes(Docker Desktop, $0)로 매니페스트를 먼저 다듬기.
       데이터 저장소(2026-11-24 결정): Postgres·Redis·Kafka 모두 **클러스터 안**(StatefulSet + PersistentVolume) — 비용이 거의 안 늘고
@@ -258,9 +259,14 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
       **이미 클러스터가 있는 PC는 coupon-api·web-chat-service·frontend 이미지를 다시 빌드**(ShedLock·graceful 설정, 게이트웨이 keepalive) 후 apply + 같은 태그라
       `kubectl rollout restart deploy/{앱}` — V10(shedlock)이 기동 때 적용된다.
       2026-11-27 노트북 PC(i5-8250U, 19.9GB)는 .wslconfig memory=12GB·processors=8, 앱 기동 50~120초(느림 — "여러 대 (8-5)" 메모)
+  - [ ] 8-7~) AWS EKS 배포 — 2026-11-29 방식 결정, 아직 시작 안 함. 아래 "AWS 배포 계획 (8-7~)" 메모
 - [ ] 9. Spring Batch — 2026-11-22 결정: 후보 ①(종료된 이벤트 결과 집계), 별도 모듈 coupon-batch. 아래 "Spring Batch 계획 (E)"
-- [ ] 10. Postgres → AWS RDS (마지막, 2026-11-24 결정) — 배포·배치가 끝난 뒤. 실무에서 가장 흔한 조합(앱은 Kubernetes, 운영 DB는 관리형)을
-      직접 옮겨 보며 차이(백업·접속 설정·비용)를 비교. web_chat 데이터베이스·계정(D6)과 coupon_batch 계정·batch 스키마(9단계)도 함께 옮겨야 한다
+- [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤
+  - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
+        도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → AWS Load Balancer Controller + ALB(TLS 종료)
+        → 게이트웨이 nginx는 http 그대로 + real_ip(set_real_ip_from = VPC 대역, X-Forwarded-For). OAuth 콘솔 콜백을 새 도메인으로. 바뀌는 건 게이트웨이 앞부분뿐
+  - [ ] ② Postgres → AWS RDS (2026-11-24 결정). 실무에서 가장 흔한 조합(앱은 Kubernetes, 운영 DB는 관리형)을
+        직접 옮겨 보며 차이(백업·접속 설정·비용)를 비교. web_chat 데이터베이스·계정(D6)과 coupon_batch 계정·batch 스키마(9단계)도 함께 옮겨야 한다
 
 ## 결정 사항 / 메모
 
@@ -386,6 +392,28 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
   - **이 PC(i5-8250U 노트북, 4코어 1.6GHz)는 기동이 느리다**: 부하 없이 앱 47~60초, coupon-api 부하 중 100~120초 → startup probe 2초 × 60(120초)에 걸려 재시작 →
     coupon-api만 × 150(300초). rolling update 전체가 2~4분 걸리므로 종료 실험은 rollout이 아니라 "부하 중 Pod 하나 삭제"로 했다.
   - ShedLock 확인: SELECT … FROM shedlock — 2대에서 타임아웃 정리가 30초마다 한 Pod(locked_by)만. 사라진 Pod의 잠금은 lock_until이 지나면 다른 Pod가 이어받음.
+- **AWS 배포 계획 (8-7~, 2026-11-29 결정 — 미구현)**: EKS + DuckDNS(무료 하위 도메인) + NLB(Elastic IP) + cert-manager(Let's Encrypt).
+  ```
+  브라우저 ─https─▶ {이름}.duckdns.org (A 레코드 = Elastic IP) ─▶ NLB(TCP 통과만) ─▶ 게이트웨이 nginx(443 TLS 종료, 인증서 = Secret) ─▶ 앱
+                                                                           cert-manager가 Let's Encrypt로 발급·갱신 → Secret
+  ```
+  - 왜 이 조합: 무료로 진짜 도메인(구글 OAuth는 IP 주소 콜백을 받지 않음 — 공개 TLD 필요, localhost만 예외) + cert-manager로 ACME 확인·Secret·갱신을 직접 다뤄 본다.
+    같은 구성을 로컬 클러스터에서도 연습할 수 있다. ALB + ACM(실무 표준)은 10단계 ①에서 도메인을 사서 바꿔 보며 비교.
+  - DuckDNS는 A/TXT만 되고 **CNAME이 안 돼서 ACM은 못 쓴다**(ACM DNS 확인 = CNAME). 주소가 IP에 묶이므로 IP가 고정이어야 함
+    → ALB는 IP가 바뀌어서 안 되고 **NLB + Elastic IP**. 클러스터를 지워도 Elastic IP를 남기면 주소 유지(공인 IPv4 시간당 약 $0.005 ≈ 월 $3.6).
+  - 인증서 확인 방식: HTTP-01(80 포트로 Let's Encrypt가 파일 확인) 우선 — nginx가 80을 받아 /.well-known/acme-challenge/ 만 넘기고 나머지는 https로 이동.
+    (DuckDNS TXT API로 DNS-01도 가능하지만 웹훅 설치가 필요.) Let's Encrypt 발급 한도를 생각해 처음엔 staging 발급자로 확인 후 production.
+  - 게이트웨이 바뀌는 점: listen 443 ssl + 80 → https 리다이렉트, HSTS(확인 끝난 뒤), 인증서 Secret 마운트(바뀌면 nginx reload 필요 — 방법 정할 것),
+    클라이언트 IP는 NLB가 통과만 하므로 클라이언트 IP 보존(externalTrafficPolicy Local 또는 Proxy Protocol) 확인 → $remote_addr 그대로 검색 한도에.
+    refresh 쿠키 AUTH_COOKIE_SECURE=true, OAuth 콘솔에 https://{이름}.duckdns.org/login/oauth2/code/{제공자} 추가, APP_WEBCHAT_ALLOWEDORIGINS·FRONTEND 주소도 https 도메인.
+  - 그 밖: 이미지 저장소 ECR(로컬은 저장소 없음), StorageClass EBS gp3(클러스터를 지울 때 볼륨을 남길지 정할 것), overlays/aws, NetworkPolicy(VPC CNI network policy 켜서 확인),
+    preStop 효과 재비교, 클러스터 생성·삭제는 eksctl 설정 파일로 명령 하나 — **공부할 때만 켜고 끝나면 지운다**.
+  - 비용(대략, 서울 리전 요금은 시작할 때 다시 확인): 켜 둔 동안 시간당 약 $0.25~0.35(클러스터 $0.10 + 노드 2대 + NLB + NAT) → $200 크레딧 ≈ 600~800시간.
+    24시간 켜 두면 약 한 달에 크레딧 소진. **예산 알림($10/$50/$150)을 가장 먼저 건다.**
+  - 크레딧 조건(2026-11-29 공식 문서 확인): 무료 플랜은 "일부 서비스만" — EKS·NAT·ELB 포함 여부는 공식 페이지에 없음 → 콘솔에서 만들어 보고 막히면 유료 플랜 전환
+    (남은 크레딧은 그대로 적용, 크레딧 소진 뒤엔 실제 요금, 무료 플랜으로 되돌릴 수 없음). 무료 플랜은 6개월 또는 크레딧 소진 시 계정이 닫히고 90일 뒤 삭제.
+    크레딧 만료일은 FAQ에 6개월/12개월이 섞여 있음 → 콘솔 Billing > Credits에서 확인.
+  - 참고: Let's Encrypt는 2026-01-15부터 IP 주소 인증서도 발급(6일짜리, shortlived 프로필) — 도메인 없이 https는 되지만 구글 로그인이 안 돼서 택하지 않음.
 - 접속 정보/비밀값은 infra/.env 하나로 관리. docker-compose와 Spring(application.yml의
   spring.config.import: optional:file:../../infra/.env[.properties], 작업 폴더 backend/coupon-api 기준)이 같은 파일을 읽는다. .env는 기동 시에만 읽음.
 - 현재 시각은 Clock Bean(ClockConfig)으로 주입 → 테스트에서 시간 고정.
