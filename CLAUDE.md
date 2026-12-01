@@ -20,7 +20,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 - frontend/ : React 프로젝트
 - infra/ : docker-compose.yml 등 인프라 설정
 - docs/ : 설계/실험 기록 (concurrency-notes.md: 동시성 재현·해결 리포트, 단계마다 결과 추가 / manual-check.md: 수동 확인 절차·기록표 /
-  aws-deploy.md: AWS EKS 배포 결정·파일·실행 순서·비용)
+  aws-deploy.md: AWS EKS 배포 결정·파일·실행 순서·비용 / kafka-study-notes.md: Kafka 개념 정리 — 토픽·그룹·오프셋 커밋, LLM 흐름 기준)
 
 ## 규칙
 - 한 번에 한 기능만 구현하고, 구현 후 테스트 코드를 함께 작성한다.
