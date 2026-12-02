@@ -9,6 +9,7 @@ resources:
   - ../../base
   - storageclass.yaml
   - acme-solver-service.yaml
+  - ingressclass-none.yaml          # cert-manager solver Ingress 를 웹훅이 거절하지 않게 (파일 주석)
 
 # 이미지: 로컬 이름 → ECR 주소. 태그 aws 하나를 다시 push 하며 쓴다 (그래서 아래 imagePullPolicy Always)
 images:
@@ -60,3 +61,5 @@ patches:
   - path: gateway-service.yaml
   # https 포트·AWS nginx 설정·인증서 (아래 파일)
   - path: gateway-deployment.yaml
+  # EBS 디스크용 Redis fsGroup·Kafka 데이터 하위 폴더 (아래 파일)
+  - path: datastores-ebs.yaml

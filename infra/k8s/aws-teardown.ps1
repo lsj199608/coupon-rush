@@ -58,7 +58,29 @@ Write-Host 'PV·EBS 삭제됨'
 
 # ── 4. 클러스터 삭제 ────────────────────────────────────────────
 Write-Step '4. eksctl delete cluster (10~15분)'
-Invoke-Native '클러스터 삭제' { eksctl delete cluster -f (Join-Path $RepoRoot 'infra/eks/cluster.yaml') --wait }
+$vpcId = Get-NativeOutput { aws ec2 describe-vpcs --filters "Name=tag:alpha.eksctl.io/cluster-name,Values=$ClusterName" --query 'Vpcs[0].VpcId' --output text }
+$prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+eksctl delete cluster -f (Join-Path $RepoRoot 'infra/eks/cluster.yaml') --wait
+$deleted = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prev
+if (-not $deleted) {
+    # 2026-12-02 첫 삭제에서 겪음: 컨트롤 플레인·노드는 지워졌는데 네트워크 스택(eksctl-{이름}-cluster)이 DELETE_FAILED.
+    #   ① 서브넷: VPC CNI(aws-node)가 노드에 붙였던 추가 ENI("aws-K8S-i-…")가 노드가 사라진 뒤 available 로 남음
+    #   ② VPC: EKS 가 만든 클러스터 보안 그룹(eks-cluster-sg-{이름}-…)이 남음
+    # 둘 다 다른 데 안 쓰이는 찌꺼기라 지우고 스택을 다시 지운다 (VPC·서브넷 자체는 무료지만 남겨 두면 다음 create 와 헷갈린다)
+    Write-Warning 'eksctl 삭제가 실패 → 남은 ENI·보안 그룹을 정리하고 네트워크 스택을 다시 지웁니다'
+    if ($vpcId -and $vpcId -ne 'None') {
+        $enis = Get-NativeOutput { aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=$vpcId" 'Name=status,Values=available' 'Name=description,Values=aws-K8S-*' --query 'NetworkInterfaces[].NetworkInterfaceId' --output text }
+        foreach ($eni in ("$enis" -split '\s+' | Where-Object { $_ })) { Invoke-Native "ENI $eni 삭제" { aws ec2 delete-network-interface --network-interface-id $eni } }
+        $sgs = Get-NativeOutput { aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpcId" "Name=group-name,Values=eks-cluster-sg-$ClusterName-*" --query 'SecurityGroups[].GroupId' --output text }
+        foreach ($sg in ("$sgs" -split '\s+' | Where-Object { $_ })) { Invoke-Native "보안 그룹 $sg 삭제" { aws ec2 delete-security-group --group-id $sg } }
+    }
+    $stack = "eksctl-$ClusterName-cluster"
+    if (Get-NativeOutput { aws cloudformation describe-stacks --stack-name $stack --query 'Stacks[0].StackStatus' --output text }) {
+        Invoke-Native '네트워크 스택 다시 삭제' { aws cloudformation delete-stack --stack-name $stack }
+        Invoke-Native '네트워크 스택 삭제 대기' { aws cloudformation wait stack-delete-complete --stack-name $stack }
+    }
+}
 
 # ── 5. 남은 것 확인 ─────────────────────────────────────────────
 Write-Step '5. 남은 것 확인'

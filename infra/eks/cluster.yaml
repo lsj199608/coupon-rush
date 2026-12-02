@@ -38,7 +38,7 @@ addonsConfig:
 
 managedNodeGroups:
   - name: workers
-    instanceType: t3.large      # 8GB / 2 vCPU, 노드당 Pod 최대 35
+    instanceType: m7i-flex.large  # 8GB / 2 vCPU, 노드당 Pod 최대 29. 무료 플랜은 무료 등급 타입만 띄움(t3.large 거절됨, 2026-12-02)
     amiFamily: AmazonLinux2023
     desiredCapacity: 2
     minSize: 2

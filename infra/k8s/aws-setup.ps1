@@ -43,16 +43,40 @@ try {
     if ($SkipBuild) {
         Write-Host '-SkipBuild: 빌드·push 건너뜀 (ECR 의 :aws 이미지를 그대로 쓴다)'
     } else {
-        Invoke-Native 'ECR 로그인' { aws ecr get-login-password | docker login --username AWS --password-stdin $registry }
-        # EKS 노드가 x86(t3) 이라 linux/amd64 로 고정
+        # EKS 노드가 x86(m7i-flex) 이라 linux/amd64 로 고정. 빌드는 평소 Docker 설정으로 (기본 이미지는 공개라 로그인 불필요)
+        $tags = @()
         foreach ($m in $AppImages) {
             $tag = "$registry/coupon-rush/${m}:aws"
             Invoke-Native "$m 이미지 빌드" { docker build --platform linux/amd64 -f "backend/$m/Dockerfile" -t $tag backend }
-            Invoke-Native "$m 이미지 push" { docker push $tag }
+            $tags += $tag
         }
         $tag = "$registry/coupon-rush/frontend:aws"
         Invoke-Native 'frontend 이미지 빌드' { docker build --platform linux/amd64 -t $tag frontend }
-        Invoke-Native 'frontend 이미지 push' { docker push $tag }
+        $tags += $tag
+
+        # ECR push 는 임시 Docker 설정 폴더에서, docker login 없이 (2026-12-02 이 PC에서 겪음):
+        # ① Docker Desktop 은 로그인 정보를 Windows 자격 증명 관리자(credsStore desktop)에 넣는데 ECR 토큰이 그 크기 제한보다 길어
+        #    "error saving credentials ... The stub received bad data" 로 실패
+        # ② credsStore 를 뺀 설정에서도 `docker login` 은 엔진을 거치며 400 Bad Request (aws login 임시 자격 증명이라 토큰이 4천 자 넘게 김 —
+        #    같은 토큰으로 레지스트리 /v2/ 직접 호출은 200)
+        # → ECR 이 주는 authorizationToken(= base64 "AWS:비밀번호", docker config 의 auth 형식 그대로)을 임시 config.json 에 바로 넣는다.
+        #   PC 전역 설정(~/.docker/config.json)은 건드리지 않고, 토큰(12시간)은 끝나면 폴더째 지운다. 엔진 주소는 지금 컨텍스트에서 가져온다(임시 폴더엔 컨텍스트가 없음)
+        $dockerHost = Get-NativeOutput { docker context inspect --format '{{.Endpoints.docker.Host}}' }
+        if (-not $dockerHost) { throw 'Docker 엔진 주소를 읽지 못했습니다 (Docker Desktop 실행 확인)' }
+        $ecrAuth = Get-NativeOutput { aws ecr get-authorization-token --query 'authorizationData[0].authorizationToken' --output text }
+        if (-not $ecrAuth) { throw 'ECR 인증 토큰을 받지 못했습니다 (aws login 확인)' }
+        $tempDockerConfig = Join-Path ([IO.Path]::GetTempPath()) ("coupon-rush-docker-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tempDockerConfig | Out-Null
+        $prevConfig = $env:DOCKER_CONFIG; $prevHost = $env:DOCKER_HOST
+        try {
+            [IO.File]::WriteAllText((Join-Path $tempDockerConfig 'config.json'),
+                (@{ auths = @{ $registry = @{ auth = "$ecrAuth".Trim() } } } | ConvertTo-Json -Depth 4 -Compress), $Utf8NoBom)
+            $env:DOCKER_CONFIG = $tempDockerConfig; $env:DOCKER_HOST = "$dockerHost".Trim()
+            foreach ($t in $tags) { Invoke-Native "$($t.Split('/')[-1]) 이미지 push" { docker push $t } }
+        } finally {
+            $env:DOCKER_CONFIG = $prevConfig; $env:DOCKER_HOST = $prevHost
+            Remove-Item -Recurse -Force $tempDockerConfig -ErrorAction SilentlyContinue
+        }
     }
 
     # ── 2. 네임스페이스·Secret·ConfigMap ────────────────────────
@@ -149,6 +173,15 @@ try {
     $ErrorActionPreference = $prev
     if (-not $certReady) {
         Write-Warning "인증서가 10분 안에 준비되지 않았습니다. 원인 보기:`n  kubectl describe certificate gateway-tls -n coupon-rush`n  kubectl describe challenges -n coupon-rush`n  kubectl logs -n cert-manager deploy/cert-manager"
+    } else {
+        # gateway 가 Secret 이 생기기 "전에" 떴으면 인증서 폴더가 빈 채로 남는다 (2026-12-02 첫 배포에서 겪음 — optional Secret 볼륨은
+        # 나중에 생긴 Secret 을 채워 주지 않았다. 이미 있는 Secret 의 갱신은 반영됨). 파일이 없을 때만 gateway 를 다시 띄운다
+        $hasCert = Get-NativeOutput { kubectl exec deploy/gateway -n $Namespace -- ls /etc/nginx/tls/tls.crt }
+        if (-not $hasCert) {
+            Write-Host 'gateway 에 인증서 파일이 아직 없음 → 다시 시작'
+            Invoke-Native 'gateway 다시 시작' { kubectl rollout restart deploy/gateway -n $Namespace }
+            Invoke-Native 'gateway 준비 대기' { kubectl rollout status deploy/gateway -n $Namespace --timeout=300s }
+        }
     }
 } finally {
     Pop-Location

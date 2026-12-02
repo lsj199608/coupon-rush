@@ -1,0 +1,28 @@
+# EBS 디스크에 맞춘 데이터 저장소 설정 (8-7, 2026-12-02 첫 배포에서 겪음) — 로컬 hostpath 에서는 안 생기던 문제라 AWS 에만
+#   Redis: EBS 볼륨 루트가 root 소유라 redis 사용자(uid 999, gid 1000)가 appendonlydir 을 못 만든다
+#          ("Can't open or create append-only dir appendonlydir: Permission denied") → fsGroup 1000 으로 볼륨을 그 그룹에 쓰기 가능하게
+#   Kafka: ext4 로 포맷된 EBS 루트에 lost+found 가 있어 Kafka 가 토픽 폴더로 읽다 죽는다
+#          ("Found directory /var/lib/kafka/data/lost+found ... not in the form of topic-partition") → 데이터는 하위 폴더 logs 에
+#          (Postgres 의 PGDATA 하위 폴더와 같은 이유)
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+spec:
+  template:
+    spec:
+      securityContext:
+        fsGroup: 1000
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      containers:
+        - name: kafka
+          env:
+            - name: KAFKA_LOG_DIRS
+              value: /var/lib/kafka/data/logs

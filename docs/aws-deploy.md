@@ -3,7 +3,9 @@
 로컬 Kubernetes(Docker Desktop, 8-0~8-6)에서 끝까지 동작시킨 매니페스트를 AWS EKS에 올린다.
 **공부할 때만 켜고 끝나면 지운다.** 진행 상황 요약은 CLAUDE.md "진행 상황 8", 이 문서는 설계·순서·남은 일.
 
-- 상태 (2026-11-29): 파일 작성 1~5단계 완료. **AWS에는 아직 아무것도 만들지 않았다** (조회 명령만 실행). 다음: 사용자 확인 후 실행(4장).
+- 상태 (2026-12-02): **첫 실제 배포 성공 후 지움.** eksctl create → aws-setup → https://couponrush.duckdns.org 로그인·관리자 지정(prod 인증서) → aws-teardown.
+  첫 실행에서 문제 9가지를 만나 고쳤다 → 7장. 인증서(prod, 2027-03-02까지)는 `%USERPROFILE%\.coupon-rush\gateway-tls.json`에 백업 — 다음엔 되돌려 재발급하지 않는다.
+  남은 것: ECR 이미지(월 수십 센트). 다음: 4장 "확인" 항목(manual-check 8-6을 https로, NetworkPolicy 실제 차단, 클라이언트 IP 보존, preStop 비교).
 
 ## 1. 결정 (2026-11-29)
 
@@ -16,14 +18,14 @@
 | 인증서 | **cert-manager + Let's Encrypt** (HTTP-01) | ACME 확인·Secret·갱신을 직접 다뤄 본다. ALB + ACM(실무 표준)은 10단계 ①에서 도메인을 사서 비교 |
 | 입구 | **NLB(TCP 통과) → 게이트웨이 nginx가 TLS 종료** | AWS Load Balancer Controller가 NLB를 만든다. target-type ip + 클라이언트 IP 보존 |
 | Elastic IP | **안 씀** | NLB는 살아 있는 동안 AZ마다 고정 IP를 가진다. 클러스터를 다시 만들면 IP는 바뀌지만 도메인은 그대로라 DuckDNS만 갱신(스크립트), OAuth 재등록 불필요. 월 약 $3.6 절약 |
-| 노드 | **t3.large(8GB / 2 vCPU) 2대, 온디맨드** | Pod 요청 메모리 합 약 4.5GB + 시스템 Pod. 노드당 Pod 최대 35(VPC CNI — Pod마다 실제 IP). 2대라 rolling update·PDB가 의미 있음 |
+| 노드 | **m7i-flex.large(8GB / 2 vCPU) 2대, 온디맨드** (2026-12-02 t3.large에서 변경) | Pod 요청 메모리 합 약 4.5GB + 시스템 Pod. 노드당 Pod 최대 29(VPC CNI — Pod마다 실제 IP). 2대라 rolling update·PDB가 의미 있음. **무료 플랜은 무료 등급 타입만 띄운다** — t3.large는 RunInstances가 "not eligible for Free Tier"로 거절(`aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true` → t3.micro/small, m7i-flex.large, c7i-flex.large 등) |
 | 스팟 | 처음엔 안 씀 | EBS는 AZ에 묶여서 Postgres 노드가 회수되고 다른 AZ에 새 노드가 생기면 Pod가 디스크에 못 붙는다. 배포가 안정된 뒤 "노드 회수 실험"으로 |
 | NAT 게이트웨이 | **안 만듦** (노드는 공개 서브넷 + 보안 그룹) | NAT는 시간당 약 $0.06 + 데이터 요금. 실무 표준(비공개 서브넷 + NAT)과 다르다는 점은 알고 쓴다 |
 | 지울 때 | **EBS 디스크는 지움, 인증서 Secret만 PC에 백업** | DB는 매번 새로(Flyway V1부터). Let's Encrypt는 같은 도메인 **주 5회** 발급 한도 → 인증서(90일)를 백업해 다음 클러스터에 되돌린다 |
 | 이미지 | **ECR**, 태그 `aws` 하나 + imagePullPolicy Always | 노드는 PC 이미지를 못 본다. (실무는 빌드마다 다른 태그 — 지금은 단순하게) |
 | 계정 ID | git에 안 올림 | overlay에는 `ACCOUNT_ID` 글자만, 적용할 때 스크립트가 바꾼다 |
 
-- t3는 버스트형(t3.large 기본 CPU 30%)이고 기본 unlimited 모드라 **오래 높은 CPU를 쓰면 추가 요금** — 긴 부하 테스트는 조심.
+- m7i-flex는 버스트형이 아니라(t3와 달리 CPU 크레딧·unlimited 추가 요금 없음) 긴 부하 테스트도 요금이 일정하다. 대신 "flex"라 기본 성능의 일부 시간은 최대 성능을 보장하지 않는다.
 - 계정: 구글 계정으로 가입 → **구글 계정 2단계 인증**이 루트 MFA 역할. 새 가입 방식에서는 IAM 사용자 대신 "팀"(이메일 초대). CLI는 `aws login`(브라우저 로그인 → 임시 자격 증명, 액세스 키 없음), Arn = assumed-role.
 - 새 가입 방식의 메뉴는 "프로젝트 / 팀 / 청구 / 지원" — 예전 콘솔 안내(계정 메뉴 → 보안 자격 증명, IAM 결제 접근 허용)와 다르다.
 
@@ -47,7 +49,7 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
 
 | 단계 | 파일 | 상태 | 내용 |
 |---|---|---|---|
-| 1 | `infra/eks/cluster.yaml` | ✅ | eksctl 클러스터 설정: 시드니, 1.37, AZ 2개, NAT 없음, t3.large × 2(온디맨드, AL2023, gp3 30GB), 애드온(vpc-cni **enableNetworkPolicy**, coredns, kube-proxy, eks-pod-identity-agent, aws-ebs-csi-driver), Load Balancer Controller Pod Identity |
+| 1 | `infra/eks/cluster.yaml` | ✅ | eksctl 클러스터 설정: 시드니, 1.37, AZ 2개, NAT 없음, m7i-flex.large × 2(온디맨드, AL2023, gp3 30GB), 애드온(vpc-cni **enableNetworkPolicy**, coredns, kube-proxy, eks-pod-identity-agent, aws-ebs-csi-driver), Load Balancer Controller Pod Identity |
 | 2 | `infra/k8s/overlays/aws/` (kustomization, storageclass, gateway-service) | ✅ | 이미지 → ECR, Deployment imagePullPolicy Always, 기본 StorageClass gp3(WaitForFirstConsumer, 암호화, Delete — EKS 1.30+는 기본 StorageClass가 없어 PVC가 Pending), 주소 설정 https 도메인 + AUTH_COOKIE_SECURE, gateway Service → NLB 80/443 |
 | 3 | `frontend/nginx/` 분리 + `overlays/aws/gateway/default.conf`, `gateway-deployment.yaml`, `acme-solver-service.yaml` | ✅ | 아래 "게이트웨이 TLS" |
 | 4 | `infra/k8s/aws/cert-manager/` (cluster-issuers, certificate, kustomization) | ✅ | 아래 "인증서 (4단계)" |
@@ -109,6 +111,11 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
 
 **켜기** — `eksctl create cluster` 부터 시간당 요금. 실행 전에 사용자 확인.
 1. `eksctl create cluster -f infra/eks/cluster.yaml` (15~20분, kubectl 문맥도 새 클러스터로 바뀜)
+   - ⚠ 중간(노드 그룹)에서 실패하면 그 뒤 작업이 빠진다 (2026-12-02 실제로 겪음): kubectl 문맥은 그대로 docker-desktop, ebs-csi 애드온·Load Balancer Controller Pod Identity 없음.
+     원인은 CloudTrail(`aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=RunInstances`)에서 찾는다.
+     고친 뒤 `eksctl delete nodegroup --cluster coupon-rush --name workers` (완전히 지워질 때까지 기다림 — 남아 있으면 create nodegroup이 "excluded"로 건너뜀)
+     → `eksctl create nodegroup -f …` → `aws eks update-kubeconfig --name coupon-rush --region ap-southeast-2 --alias coupon-rush-eks`
+     → `eksctl create addon -f …` → `eksctl create podidentityassociation -f …`
 2. aws-setup.ps1
    1. ECR 저장소 5개(없을 때만) → docker 로그인 → 이미지 5개 빌드 + `:aws` push
    2. 네임스페이스·Secret·postgres-init ConfigMap (local-setup.ps1과 같은 일 → 재사용)
@@ -127,7 +134,7 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
 
 ## 5. 비용·크레딧
 
-- 켜 둔 동안 시간당 약 $0.35~0.40 (시드니, 2026-11-29 추정 — 클러스터 $0.10 + t3.large 2대 약 $0.21 + NLB + 공인 IPv4(개당 $0.005) + 디스크). 3~4시간 쓰면 약 $1~1.5.
+- 켜 둔 동안 시간당 약 $0.35~0.40 (시드니, 2026-11-29 추정 — 클러스터 $0.10 + 노드 2대(t3.large 기준 약 $0.21, m7i-flex.large는 조금 더) + NLB + 공인 IPv4(개당 $0.005) + 디스크). 3~4시간 쓰면 약 $1~1.5.
   24시간 켜 두면 약 한 달에 크레딧 소진.
 - ECR 저장은 월 수십 센트. 클러스터를 지운 뒤에는 ECR 이미지만 남는다.
 - 크레딧(2026-11-29 공식 문서): 무료 플랜은 6개월 또는 크레딧 소진 시 계정이 닫히고 90일 뒤 삭제. 유료 플랜으로 바꾸면 남은 크레딧은 그대로 적용, 소진 뒤 실제 요금, 되돌릴 수 없음.
@@ -138,3 +145,23 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
 
 도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → ALB(TLS 종료).
 게이트웨이 nginx는 http 그대로 + real_ip(set_real_ip_from = VPC 대역, X-Forwarded-For). OAuth 콘솔 콜백을 새 도메인으로. 바뀌는 건 게이트웨이 앞부분뿐.
+
+## 7. 첫 실행에서 겪은 문제 (2026-12-02)
+
+로컬 Kubernetes(Docker Desktop)에서는 안 생기던, **AWS·EBS·NLB·Windows**에서만 드러난 것들. 고친 내용은 모두 AWS 쪽 파일(overlays/aws, aws-setup.ps1, aws-teardown.ps1, cluster.yaml)에만 — 로컬 overlay 렌더링은 그대로.
+
+| # | 증상 | 원인 | 고침 |
+|---|---|---|---|
+| 1 | `eksctl create cluster`가 `exceeded max wait time for StackCreateComplete waiter`로 실패, EC2 0대 | **무료 플랜은 무료 등급 인스턴스만** — t3.large는 RunInstances가 `not eligible for Free Tier`로 거절 (CloudTrail에서 찾음) | cluster.yaml → **m7i-flex.large**(8GB/2vCPU, 무료 등급). 노드 그룹만 지우고 다시 만듦 + 빠진 애드온·Pod Identity·kubeconfig 채움 (4장 1번 ⚠) |
+| 2 | ECR 로그인 `error saving credentials ... The stub received bad data` | Docker Desktop이 로그인 정보를 Windows 자격 증명 관리자에 넣는데 ECR 토큰이 크기 제한보다 김 | aws-setup.ps1: push 동안만 **임시 DOCKER_CONFIG**(credsStore 없음) + DOCKER_HOST = 지금 컨텍스트 엔진, 끝나면 삭제 |
+| 3 | 그래도 `docker login`이 `400 Bad Request` | `aws login` 임시 자격 증명이라 토큰이 4천 자 넘게 김. 같은 토큰으로 레지스트리 `/v2/` 직접 호출은 200 | `docker login` 없이 `aws ecr get-authorization-token`의 authorizationToken을 임시 config.json `auths.<레지스트리>.auth`에 바로 넣음 |
+| 4 | redis-0 재시작 반복 `Can't open or create append-only dir appendonlydir: Permission denied` | EBS 볼륨 루트가 root 소유 (hostpath는 아니었음) | overlays/aws/datastores-ebs.yaml: redis `fsGroup: 1000` (redis 사용자 gid) |
+| 5 | kafka-0 재시작 반복 `Found directory /var/lib/kafka/data/lost+found ... not in the form of topic-partition` | ext4 EBS 루트의 `lost+found`를 토픽 폴더로 읽음 | 같은 파일: `KAFKA_LOG_DIRS=/var/lib/kafka/data/logs` (Postgres PGDATA 하위 폴더와 같은 이유). 앱 Pod 재시작은 Redis·Kafka를 기다린 결과 |
+| 6 | 인증서 challenge pending: `admission webhook "vingress.elbv2.k8s.aws" denied ... IngressClass "none" not found` | 발급자의 solver Ingress(ingressClassName none)를 Load Balancer Controller 웹훅이 거절 | overlays/aws/ingressclass-none.yaml: 이름 none, controller는 아무 컨트롤러도 아닌 이름 |
+| 7 | 도메인 접속이 전부 시간 초과(cert-manager 자기 확인도), NLB 이름으로는 200 | NLB는 AZ마다 공인 IP, 기본 cross-zone 꺼짐. gateway Pod는 한 AZ인데 DuckDNS(IP 하나)에 **Pod 없는 AZ의 IP**가 등록됨 | gateway-service.yaml: `load_balancing.cross_zone.enabled=true` (AZ 간 전송 요금 GB당 약 $0.01) |
+| 8 | 인증서 Ready인데 https 실패 `cannot load certificate "/etc/nginx/tls/tls.crt"` | gateway가 Secret 생성 **전에** 떠서 optional Secret 볼륨이 빈 채로 남음 (이미 있던 Secret의 갱신은 반영됨) | `kubectl rollout restart deploy/gateway`. aws-setup.ps1이 인증서 준비 후 파일이 없으면 자동으로 다시 시작 |
+| 9 | `aws-teardown.ps1`의 `eksctl delete cluster`가 `failed to delete cluster with nodegroup(s)` — 네트워크 스택 DELETE_FAILED (서브넷, 다음엔 VPC) | 노드가 사라진 뒤 VPC CNI가 붙였던 추가 ENI(`aws-K8S-i-…`, available)와 EKS가 만든 클러스터 보안 그룹(`eks-cluster-sg-…`)이 남아 의존성으로 막음. 요금 나가는 자원은 이미 지워진 상태 | 둘을 지우고 `aws cloudformation delete-stack`. aws-teardown.ps1이 eksctl 실패 시 이 정리를 자동으로 |
+
+- 디버깅 순서로 쓸모 있었던 것: `kubectl get pods` → `kubectl logs <pod> --previous`(죽기 전 로그) → `kubectl describe challenges` →
+  "밖에서 되나 / 안에서 되나"를 나눠 보기(PC curl vs 임시 curl Pod vs NLB 이름 직접) → `aws elbv2 describe-target-health` → CloudTrail `lookup-events`.
+- AWS 콘솔의 크레딧·요금은 **하루 늦게** 반영된다 (켠 당일엔 $200 그대로).

@@ -2,6 +2,9 @@
 #   80: http → https 이동 + Let's Encrypt 확인(/.well-known/acme-challenge/), 443: TLS 는 nginx 가 푼다 (NLB 는 TCP 통과만)
 #   target-type ip: NLB 가 노드를 거치지 않고 Pod IP 로 바로 보낸다
 #   preserve_client_ip: nginx 의 $remote_addr = 실제 브라우저 IP (비로그인 검색 한도가 IP 기준)
+#   cross_zone (2026-12-02 첫 배포에서 겪음): NLB 는 AZ 마다 공인 IP 가 하나씩인데 기본은 "들어온 AZ 의 대상에게만" 보낸다.
+#     gateway Pod 는 1대라 한 AZ 에만 있고, DuckDNS 는 IP 를 하나만 담는다 → 하필 Pod 없는 AZ 의 IP 가 등록되면 모든 접속이 시간 초과
+#     (cert-manager 자기 확인도 실패). 켜면 어느 IP 로 들어와도 gateway 로 간다. 대가: AZ 사이 데이터 전송 요금(GB 당 약 $0.01, 이 규모에선 무시)
 apiVersion: v1
 kind: Service
 metadata:
@@ -10,6 +13,7 @@ metadata:
     service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
     service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
     service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
+    service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
 spec:
   loadBalancerClass: service.k8s.aws/nlb
   ports:

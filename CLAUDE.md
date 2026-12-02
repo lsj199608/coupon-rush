@@ -255,9 +255,24 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
       `kubectl rollout restart deploy/{앱}` — V10(shedlock)이 기동 때 적용된다.
       2026-11-27 노트북 PC(i5-8250U, 19.9GB)는 .wslconfig memory=12GB·processors=8, 앱 기동 50~120초(느림 — "여러 대 (8-5)" 메모)
   - [ ] 8-7~) AWS EKS 배포 — docs/aws-deploy.md. 2026-11-29: 파일 작성 1~5단계 완료(eksctl 설정, overlays/aws, 게이트웨이 TLS 분리 — 로컬 클러스터 회귀 확인, cert-manager 발급자·인증서,
-        aws-setup/teardown 스크립트 — 구문·안전 확인만). 다음: 사용자 확인 후 실제 실행(eksctl create → aws-setup → 확인 → aws-teardown).
-        ⚠ 클러스터는 항상 aws-teardown.ps1로 지운다(바로 eksctl delete 하면 NLB·EBS가 남아 요금). **AWS에는 아직 아무것도 만들지 않음.**
+        aws-setup/teardown 스크립트).
+        ⚠ 클러스터는 항상 aws-teardown.ps1로 지운다(바로 eksctl delete 하면 NLB·EBS가 남아 요금).
         PC 준비: AWS CLI·eksctl·Helm(winget), `aws login --region ap-southeast-2`(구글 계정, 임시 자격 증명) — 다른 PC는 같은 설치·로그인 필요
+    - [x] **2026-12-02 첫 실제 배포**: eksctl create → aws-setup → https://couponrush.duckdns.org 로그인·관리자 지정(prod 인증서) → aws-teardown(지움).
+          만난 문제 9가지와 고침은 docs/aws-deploy.md 7장 — **무료 플랜은 무료 등급 인스턴스만**(t3.large 거절 → 노드 **m7i-flex.large**),
+          Windows Docker의 ECR 로그인 실패(임시 DOCKER_CONFIG + authorizationToken 직접), EBS에서 Redis 권한(fsGroup)·Kafka lost+found(하위 폴더),
+          cert-manager solver Ingress 웹훅 거절(IngressClass none), NLB cross-zone(DuckDNS IP가 Pod 없는 AZ), 첫 발급 후 gateway 재시작,
+          삭제 때 남은 ENI·클러스터 보안 그룹이 VPC 스택 삭제를 막음(teardown이 자동 정리).
+          AWS 쪽 파일만 고침(overlays/aws·aws-setup/teardown.ps1·cluster.yaml). 지운 뒤 확인: 클러스터·스택·EC2·EBS·로드밸런서·IP·VPC 0. 인증서 백업 `%USERPROFILE%\.coupon-rush\gateway-tls.json`(prod, 2027-03-02까지). 남은 것: ECR 이미지.
+          DB 보기: `kubectl port-forward -n coupon-rush pod/postgres-0 15432:5432` → DBeaver localhost:15432
+    - **다른 PC에서 AWS 작업 시작할 때** (git에 없는 것 주의):
+      ① `winget install --id Amazon.AWSCLI -e` / `eksctl.eksctl` / `Helm.Helm` → 새 PowerShell 창 → `aws login --region ap-southeast-2`(Enter = 기본 리전, 구글 계정)
+      ② **infra/.env에 `DUCKDNS_TOKEN`** (git에 없음 — duckdns.org에 같은 구글 계정으로 로그인하면 화면 위 token, 도메인 couponrush는 이미 등록됨)
+      ③ **인증서 백업 `%USERPROFILE%\.coupon-rush\gateway-tls.json`은 처음 만든 PC에만 있다** — 옮기지 않으면 aws-setup이 prod 인증서를 새로 발급한다
+         (같은 도메인 주 5회 한도라 가끔은 괜찮음. 개인 키라 메신저·git으로 옮기지 말 것)
+      ④ Docker Desktop 실행 → `eksctl create cluster -f infra/eks/cluster.yaml` → `aws-setup.ps1`(이미지 빌드 포함, ECR에 이미지가 있으면 `-SkipBuild`) → 끝나면 `aws-teardown.ps1`
+      ⑤ ECR 로그인은 스크립트가 임시 Docker 설정으로 처리 — PC의 ~/.docker/config.json은 그대로 둬도 된다
+    - [ ] 다음 켤 때: 4장 "확인" — manual-check 8-6을 https로, NetworkPolicy 실제 차단(llm-service 외 → mcp-server), 클라이언트 IP 보존, preStop 비교
 - [ ] 9. Spring Batch — 2026-11-22 결정: 후보 ①(종료된 이벤트 결과 집계), 별도 모듈 coupon-batch. 아래 "Spring Batch 계획 (E)"
 - [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.

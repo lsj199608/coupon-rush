@@ -1,0 +1,11 @@
+# cert-manager HTTP-01 solver 용 "아무도 맡지 않는" IngressClass (8-7, 2026-12-02 첫 배포에서 겪음)
+#   발급자(aws/cert-manager/cluster-issuers.yaml)는 solver Ingress 를 ingressClassName none 으로 만든다 — ALB 가 생기지 않게.
+#   그런데 AWS Load Balancer Controller 의 검사 웹훅(vingress.elbv2.k8s.aws)이 없는 IngressClass 를 쓰는 Ingress 를 거절해서
+#   ("invalid ingress class: IngressClass ... "none" not found") challenge 가 pending 에 멈췄다.
+#   → 이름 none 인 IngressClass 를 만들되 controller 는 어떤 컨트롤러도 아닌 이름 — Load Balancer Controller(ingress.k8s.aws/alb)는 무시한다.
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: none
+spec:
+  controller: couponrush.duckdns.org/none

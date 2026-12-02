@@ -13,7 +13,7 @@ spec:
     - couponrush.duckdns.org
   issuerRef:
     kind: ClusterIssuer
-    name: letsencrypt-staging      # 확인되면 letsencrypt-prod
+    name: letsencrypt-prod         # 2026-12-02 staging 으로 발급 흐름 확인 후 prod. 지울 때 백업 → 다음엔 백업을 되돌려 재발급 안 함
   privateKey:
     algorithm: ECDSA               # RSA 보다 짧고 빠름, 최신 브라우저 모두 지원
     size: 256
