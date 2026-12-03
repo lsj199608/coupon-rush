@@ -5,7 +5,9 @@
 
 - 상태 (2026-12-02): **첫 실제 배포 성공 후 지움.** eksctl create → aws-setup → https://couponrush.duckdns.org 로그인·관리자 지정(prod 인증서) → aws-teardown.
   첫 실행에서 문제 9가지를 만나 고쳤다 → 7장. 인증서(prod, 2027-03-02까지)는 `%USERPROFILE%\.coupon-rush\gateway-tls.json`에 백업 — 다음엔 되돌려 재발급하지 않는다.
-  남은 것: ECR 이미지(월 수십 센트). 다음: 4장 "확인" 항목(manual-check 8-6을 https로, NetworkPolicy 실제 차단, 클라이언트 IP 보존, preStop 비교).
+  남은 것: ECR 이미지(월 수십 센트).
+- 상태 (2026-12-03): **두 번째 배포로 4장 "확인"을 모두 마치고 지움 → 8단계 완료.** eksctl create → aws-setup `-SkipBuild`(ECR 이미지 그대로) → 확인 → aws-teardown.
+  결과는 8장, 항목별 기록은 docs/manual-check.md 기록표 "AWS EKS (8-7)".
 
 ## 1. 결정 (2026-11-29)
 
@@ -165,3 +167,26 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
 - 디버깅 순서로 쓸모 있었던 것: `kubectl get pods` → `kubectl logs <pod> --previous`(죽기 전 로그) → `kubectl describe challenges` →
   "밖에서 되나 / 안에서 되나"를 나눠 보기(PC curl vs 임시 curl Pod vs NLB 이름 직접) → `aws elbv2 describe-target-health` → CloudTrail `lookup-events`.
 - AWS 콘솔의 크레딧·요금은 **하루 늦게** 반영된다 (켠 당일엔 $200 그대로).
+
+## 8. 확인 결과 (2026-12-03)
+
+4장 "확인" 네 가지. 모두 통과 — 항목별 숫자는 docs/manual-check.md 기록표 "AWS EKS (8-7)".
+
+| 확인 | 결과 | 로컬(Docker Desktop)과 달라진 점 |
+|---|---|---|
+| manual-check 8-6을 https로 | A~J·L·M2~M6 통과 (K 선택 생략, H 미실행) | 채팅이 `wss://`(https 페이지에선 `ws://`를 브라우저가 막음). M4: 800명 발급 중 rolling update(37초) 5xx 0, 수량 정확 |
+| 클라이언트 IP 보존 | Redis 검색 한도 키가 실제 공인 IP | 로컬은 모든 요청이 Docker 중계 주소 하나 → 비로그인 한도를 전원이 나눠 씀. NLB `preserve_client_ip` + target-type ip로 해결, 게이트웨이 설정은 그대로($remote_addr) |
+| NetworkPolicy 실제 차단 | llm-service 외 → mcp-server 시간 초과, llm-service → 200 | 로컬은 규칙이 있어도 다 통과(정책을 지키는 CNI 없음). EKS는 `vpc-cni enableNetworkPolicy`로 지킴. kubelet probe는 막히지 않음(mcp-server Ready 유지) |
+| preStop 비교 | 있음/없음 모두 실패 0 (GET·POST 각 2회) | 차이가 드러나지 않음 → 설정 유지 (아래) |
+
+**preStop 실험 메모**
+- 방법: PC → https 부하(6동시) 중 coupon-api Pod 하나 `kubectl delete`. preStop 없음은 `kubectl patch`로 lifecycle을 지웠다가 `rollout undo`로 되돌림. 사라질 때까지 있음 13~14초 / 없음 3~6초.
+- 이 실험에서 바뀌는 구간은 **게이트웨이 nginx → coupon-api(Service)**다. NLB는 게이트웨이 앞에만 있어서 "로드밸런서 대상 해제 시간"은 이 실험으로 볼 수 없다(게이트웨이가 1대라 지우면 그냥 중단).
+- 차이가 안 난 이유(추정): 노드 2대라 Endpoints 변경이 거의 즉시 퍼짐, 한국 ↔ 시드니 왕복 때문에 초당 6~7건뿐이라 끊기는 순간에 걸릴 확률이 낮음.
+  GET은 nginx가 다른 Pod로 재시도할 수 있지만 POST도 0이라 재시도 덕만은 아님. 더 정확히 보려면 리전 안(같은 VPC)에서 부하를 걸어야 한다.
+- 결론: "이 규모·부하에서는 차이 없음". preStop은 종료를 10초 늦출 뿐 비용이 없어 유지한다(노드·트래픽이 늘면 차이가 생길 수 있음).
+
+**알게 된 것**
+- M6 HIT가 로컬보다 보기 어렵다: 요청 하나가 약 0.9초라 F5 간격이 1초 캐시와 비슷 → EXPIRED가 잦음. MISS는 그 주소 첫 요청에만.
+- 이 PC의 Claude 세션처럼 AWS CLI 설치 **전에** 연 셸은 PATH에 aws가 없어 kubectl이 `exec: executable aws not found`로 EKS 인증에 실패한다 → 새 셸(또는 PATH 다시 읽기).
+- 시험 데이터: 회원은 `users`에 직접 INSERT(provider GOOGLE, provider_id 접두사), 토큰은 Secret의 JWT_SECRET으로 서명(30분 대신 2시간), 이벤트는 관리자 토큰으로 API 생성(Redis 재고 적재까지). curl 본문에 한글을 직접 넣으면 Windows 인자 인코딩으로 400 → UTF-8 파일(`--data-binary @파일`).

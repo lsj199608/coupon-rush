@@ -346,3 +346,21 @@ LLM 은 fake 그대로(H 제외). 클러스터 DB·Redis 는 compose 와 별개 
 | M4 발급 중 rolling update |✓ | 2026-11-28 시험 회원 200명이 0.8초마다 발급(이벤트 수량 100) + 조회 루프 3개를 210초 거는 중 15초째 `rollout restart`(교체 25초).<br>**1차(keepalive 없음)**: 교체 중 5xx 0이었지만 부하 85초째부터 게이트웨이 502 약 9,950건(발급 23건 포함) — nginx `connect() failed (99: Address not available)`, 요청마다 새 연결 → TIME_WAIT 약 1만 개로 임시 포트(32768~60999) 고갈. 백엔드엔 안 닿아 정합성 영향 없음.<br>**2차(upstream keepalive 32, timeout 15s, keepalive_time 1m)**: 조회 395,735건·발급 200건 **5xx 0**, nginx error 0, TIME_WAIT 270~400(1차 약 1만), 처리량 약 1.9배(1차 212k). 발급 100 = 수량, 나머지 SOLD_OUT, 대조 API consistent. 두 번 모두 시험 데이터 삭제 |
 | M5 ShedLock |✓ | 2026-11-27 (8-5) 2대에서 타임아웃 정리 2분간 5회 모두 한 Pod(locked_by), 사라진 Pod의 잠금은 lock_until 뒤 다른 Pod가 이어받음 |
 | M6 상세 캐시 |✓ | 2026-11-28 F5 연타로 HIT. 화면 3초 자동 조회만 보면 EXPIRED(1초 캐시가 지난 뒤 — 정상), curl 연속 4회 EXPIRED → HIT ×3 |
+
+**AWS EKS (8-7)** — 5절과 같은 절차를 https://couponrush.duckdns.org 에서. kubectl 명령은 그대로(문맥만 EKS), 시험 회원·JWT 는 클러스터 Secret 의 JWT_SECRET 으로 직접 서명
+
+| 항목 | 결과 (✓/✗) | 메모 |
+|---|---|---|
+| A~D 로그인·목록·발급·관리자·AI 문구 |✓ | 2026-12-03 브라우저(https). D5 캐시 안내는 D2와 똑같은 입력으로 다시 해서 확인(처음엔 입력이 달라 cache_hits 0이었음) |
+| E 장애 격리 |✓ | 2026-12-03 API로: scale 0 → 문구 요청 202 → 마감 직후 FAILED/TIMEOUT(retryable), 그동안 목록·상세 200·발급 202 → 1초 안 COMPLETED / scale 1 → 6초 기동, "마감이 지난 요청 — LLM 호출 안 함" → 다시 생성 1초 안 COMPLETED |
+| F 예산 초과 |✓ | 2026-12-03 total_tokens 824 → 50000 → 새 키워드·캐시 있는 입력 모두 429 LLM_BUDGET_EXCEEDED → 824로 되돌림 |
+| G·I·J 모바일·챗봇 |✓ | 2026-12-03 브라우저 |
+| K MCP (선택) | 생략 | |
+| L 이벤트 채팅 |✓ | 2026-12-03 Node 스크립트로 실제 wss:// 연결 6개(시험 회원 3명 × 탭 + 비로그인): 티켓 200·no-store, 다른 Origin 거절, 6개 모두 같은 순서로 수신, 닉네임 서버가 채움, 도배 6번째 거절·10초 뒤 다시, 지난 대화·페이지(beforeId), 비로그인 보내기 ERROR, `<b>` 그대로 전달, scale 0 → 전부 끊김·목록 200 / scale 2 → 새 티켓으로 자동 재연결. 22/22 |
+| M2~M3 채팅 Pod 하나 삭제·서버 간 전달 |✓ | 2026-12-03 같은 스크립트: 지운 Pod에 붙은 탭 2개만 끊기고 3개 유지(두 Pod에 나뉨 → 처음부터 서로 수신 = 서버 간 전달), 끊긴 탭 새 티켓으로 재연결, 끊긴 사이 메시지는 지난 대화에 |
+| M4 발급 중 rolling update |✓ | 2026-12-03 시험 회원 800명이 1번씩 발급(수량 500, 10동시) 중 `rollout restart`(교체 37초): 교체 중 202 153건, 전체 202 500 + 409 SOLD_OUT 300, **5xx·연결 실패 0**, DB 500건·COMPLETED 500, 대조 consistent |
+| M5 ShedLock |✓ | 2026-12-03 교체 전 타임아웃 정리 30초마다 한 Pod, 교체 뒤 새 Pod 한 대가 이어받음 |
+| M6 상세 캐시 |✓ | 2026-12-03 HIT 확인. 한국 ↔ 시드니 요청이 약 0.9초라 F5 한 번 간격이 1초 캐시와 비슷해 EXPIRED가 잦다(탭 두 개 번갈아 F5가 쉬움). MISS 는 그 주소의 첫 요청에만 |
+| ① 클라이언트 IP 보존 |✓ | 2026-12-03 비로그인 검색 → Redis `llm:search-rate:{ip:…}` 가 내 공인 IP (NLB preserve_client_ip, 로컬은 192.168.127.x 하나였음) |
+| ② NetworkPolicy 실제 차단 |✓ | 2026-12-03 임시 curl Pod·coupon-api → mcp-server:8082 시간 초과, llm-service → UP (VPC CNI network policy) |
+| preStop 비교 |✓ | 2026-12-03 부하(6동시) 중 coupon-api Pod 하나 삭제, 있음/없음 각 2회: GET 목록 약 300건씩·POST 발급 300건씩 **모두 실패 0** (사라질 때까지 있음 13~14초 / 없음 3~6초). 노드 2대·초당 6~7건(시드니 왕복)에서는 차이가 드러나지 않음 → 설정은 유지 |

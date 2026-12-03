@@ -203,7 +203,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
       ② 이미지: redis 7.4-alpine(1C/6H, alpine zlib·openssl) → **8.12-alpine**(0C/4H). kafka 3.9.1(9C/85H, 오래된 JRE 기본 이미지)은 **3.9.x 유지 결정**
          (4.4.0은 2C/15H — 메이저 업그레이드라 보류, 8단계 이후 재검토). pgvector pg17(4C/30H) Critical은 전부 gosu(시작 때만 쓰는 Go 바이너리)의 Go stdlib — 새 이미지 없음, 관찰
       ③ Node.js: 이 PC v26.13.0 → 2026-11-10 보안 릴리스 v26.13.1 있음 → 사용자가 직접 업데이트
-- [ ] 8. AWS + Kubernetes 배포 — 2026-11-24 결정: Spring Batch보다 먼저, 먼저 로컬 Kubernetes(Docker Desktop)에서 끝까지 동작시킨다(8-0~8-6 완료).
+- [x] 8. AWS + Kubernetes 배포 (2026-12-03 완료) — 2026-11-24 결정: Spring Batch보다 먼저, 먼저 로컬 Kubernetes(Docker Desktop)에서 끝까지 동작시킨다(8-0~8-6 완료).
       **2026-11-29 결정: EKS(시드니, 무료 플랜) + DuckDNS + NLB + cert-manager** — 결정·이유·비교·파일·실행 순서·비용은 **docs/aws-deploy.md**.
       데이터 저장소(2026-11-24 결정): Postgres·Redis·Kafka 모두 **클러스터 안**(StatefulSet + PersistentVolume) — 비용이 거의 안 늘고
       로컬 Kubernetes 매니페스트를 그대로 쓴다. 관리형은 10단계(MSK는 비용 때문에 안 함). 같은 도메인 + 리버스 프록시 구조 유지(CORS 없음),
@@ -254,7 +254,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
       **이미 클러스터가 있는 PC는 coupon-api·web-chat-service·frontend 이미지를 다시 빌드**(ShedLock·graceful 설정, 게이트웨이 keepalive) 후 apply + 같은 태그라
       `kubectl rollout restart deploy/{앱}` — V10(shedlock)이 기동 때 적용된다.
       2026-11-27 노트북 PC(i5-8250U, 19.9GB)는 .wslconfig memory=12GB·processors=8, 앱 기동 50~120초(느림 — "여러 대 (8-5)" 메모)
-  - [ ] 8-7~) AWS EKS 배포 — docs/aws-deploy.md. 2026-11-29: 파일 작성 1~5단계 완료(eksctl 설정, overlays/aws, 게이트웨이 TLS 분리 — 로컬 클러스터 회귀 확인, cert-manager 발급자·인증서,
+  - [x] 8-7~) AWS EKS 배포 — docs/aws-deploy.md. 2026-11-29: 파일 작성 1~5단계 완료(eksctl 설정, overlays/aws, 게이트웨이 TLS 분리 — 로컬 클러스터 회귀 확인, cert-manager 발급자·인증서,
         aws-setup/teardown 스크립트).
         ⚠ 클러스터는 항상 aws-teardown.ps1로 지운다(바로 eksctl delete 하면 NLB·EBS가 남아 요금).
         PC 준비: AWS CLI·eksctl·Helm(winget), `aws login --region ap-southeast-2`(구글 계정, 임시 자격 증명) — 다른 PC는 같은 설치·로그인 필요
@@ -272,7 +272,11 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
          (같은 도메인 주 5회 한도라 가끔은 괜찮음. 개인 키라 메신저·git으로 옮기지 말 것)
       ④ Docker Desktop 실행 → `eksctl create cluster -f infra/eks/cluster.yaml` → `aws-setup.ps1`(이미지 빌드 포함, ECR에 이미지가 있으면 `-SkipBuild`) → 끝나면 `aws-teardown.ps1`
       ⑤ ECR 로그인은 스크립트가 임시 Docker 설정으로 처리 — PC의 ~/.docker/config.json은 그대로 둬도 된다
-    - [ ] 다음 켤 때: 4장 "확인" — manual-check 8-6을 https로, NetworkPolicy 실제 차단(llm-service 외 → mcp-server), 클라이언트 IP 보존, preStop 비교
+    - [x] **2026-12-03 확인 (두 번째 배포, `aws-setup -SkipBuild`)** — docs/aws-deploy.md 8장, manual-check 기록표 "AWS EKS (8-7)". 모두 통과 후 aws-teardown:
+          manual-check 8-6을 https로(A~J·L·M2~M6, K 생략·H 미실행 — 채팅 wss://, M4 800명 발급 중 rolling update 5xx 0·수량 정확),
+          클라이언트 IP 보존(Redis 검색 한도 키 = 실제 공인 IP), NetworkPolicy 실제 차단(llm-service 외 → mcp-server 시간 초과 — 로컬에선 안 지켜졌음),
+          preStop 있음/없음 GET·POST 모두 실패 0(노드 2대·초당 6~7건에선 차이 안 드러남 → 설정 유지).
+          ⚠ AWS CLI 설치 전에 연 셸은 kubectl이 `exec: executable aws not found` → 새 셸에서
 - [ ] 9. Spring Batch — 2026-11-22 결정: 후보 ①(종료된 이벤트 결과 집계), 별도 모듈 coupon-batch. 아래 "Spring Batch 계획 (E)"
 - [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
