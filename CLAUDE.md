@@ -293,7 +293,11 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         실행기 CouponResultJobRunner(기본 = 어제 KST, --targetDate, --rerun, 종료 코드). 자기 Flyway V1 = Spring Batch 5.2.6 표준 표(batch 스키마).
         테스트: CouponResultJobTest(4: 날짜 경계·매진·추이·사유·0건·다시 집계), CouponResultJobRunnerTest(3: 어제·이미 성공·--rerun).
         실제 확인 2026-12-04: 로컬 DB에 bootRun --targetDate=2026-11-07 → 3건 COMPLETED, 같은 날짜 다시 → "이미 성공" 종료 코드 0
-  - [ ] E4) 재시작 테스트(실패 지점부터) / E5) Dockerfile + CronJob / E6) (선택) 관리자 그래프
+  - [x] E4) 실패 지점부터 재시작 — CouponResultRestartTest(2): 이벤트 25개·chunk 10, 15번째 원본 불일치(재고 1·발급 2 → 통계 CHECK)로
+        두 번째 묶음 전체 롤백·Job FAILED(앞 10개만 남음) → 원본 고친 뒤 같은 날짜 → 같은 JobInstance 새 실행이 11번째부터(read 15, 앞 10개 job_execution_id 그대로)
+        → 3회차는 JobInstanceAlreadyCompleteException, 실행기 종료 코드 1. 멱등(다시 집계)은 E3 CouponResultJobTest, 권한은 coupon-api CouponBatchGrantTest.
+        테스트 데이터 도우미 BatchFixtures로 합침. ⚠ @SpringBatchTest는 테스트 클래스의 "StepExecution을 돌려주는 메서드"를 Step 범위 팩토리로 호출한다 — 그런 도우미 금지
+  - [ ] E5) Dockerfile + CronJob / E6) (선택) 관리자 그래프
 - [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
         도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → AWS Load Balancer Controller + ALB(TLS 종료)

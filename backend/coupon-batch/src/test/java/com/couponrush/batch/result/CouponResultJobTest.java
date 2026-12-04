@@ -1,7 +1,7 @@
 package com.couponrush.batch.result;
 
 import com.couponrush.batch.BatchIntegrationTest;
-import com.couponrush.batch.BatchTestDatabase;
+import com.couponrush.batch.BatchFixtures;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,10 +18,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -38,9 +36,8 @@ class CouponResultJobTest {
     @Autowired JobLauncherTestUtils jobLauncherTestUtils;
     @Autowired JobRepositoryTestUtils jobRepositoryTestUtils;
 
-    private final JdbcTemplate admin = BatchTestDatabase.admin();
-    private final List<Long> userIds = new ArrayList<>();
-    private final List<Long> couponIds = new ArrayList<>();
+    private final BatchFixtures fixtures = new BatchFixtures();
+    private final JdbcTemplate admin = fixtures.admin();
 
     private long soldOut;        // 재고 3, 3명 발급(매진), 요청 실패 2건
     private long partial;        // 재고 5, 1명 발급
@@ -50,36 +47,29 @@ class CouponResultJobTest {
 
     @BeforeEach
     void setUp() {
-        long u1 = user(), u2 = user(), u3 = user(), u4 = user();
+        long u1 = fixtures.user(), u2 = fixtures.user(), u3 = fixtures.user(), u4 = fixtures.user();
 
-        soldOut = coupon(3, 3, SOLD_OUT_START, Instant.parse("2026-12-03T05:00:00Z"));
-        long i1 = issue(soldOut, u1, SOLD_OUT_START.plusMillis(500));
-        long i2 = issue(soldOut, u2, SOLD_OUT_START.plusMillis(1_200));
-        long i3 = issue(soldOut, u3, SOLD_OUT_START.plusSeconds(65));
-        completed(soldOut, u1, i1);
-        completed(soldOut, u2, i2);
-        completed(soldOut, u3, i3);
-        failed(soldOut, u4, "RETRY_EXHAUSTED");
-        failed(soldOut, u4, "DATA_INTEGRITY_VIOLATION");
+        soldOut = fixtures.coupon(3, 3, SOLD_OUT_START, Instant.parse("2026-12-03T05:00:00Z"));
+        long i1 = fixtures.issue(soldOut, u1, SOLD_OUT_START.plusMillis(500));
+        long i2 = fixtures.issue(soldOut, u2, SOLD_OUT_START.plusMillis(1_200));
+        long i3 = fixtures.issue(soldOut, u3, SOLD_OUT_START.plusSeconds(65));
+        fixtures.completed(soldOut, u1, i1);
+        fixtures.completed(soldOut, u2, i2);
+        fixtures.completed(soldOut, u3, i3);
+        fixtures.failed(soldOut, u4, "RETRY_EXHAUSTED");
+        fixtures.failed(soldOut, u4, "DATA_INTEGRITY_VIOLATION");
 
-        partial = coupon(5, 1, Instant.parse("2026-12-03T02:00:00Z"), Instant.parse("2026-12-03T14:59:59Z"));
-        issue(partial, u1, Instant.parse("2026-12-03T02:30:10Z"));
+        partial = fixtures.coupon(5, 1, Instant.parse("2026-12-03T02:00:00Z"), Instant.parse("2026-12-03T14:59:59Z"));
+        fixtures.issue(partial, u1, Instant.parse("2026-12-03T02:30:10Z"));
 
-        midnightStart = coupon(2, 0, Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-02T15:00:00Z"));
-        dayBefore = coupon(2, 0, Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-02T14:59:59Z"));
-        nextMidnight = coupon(2, 0, Instant.parse("2026-12-03T00:00:00Z"), Instant.parse("2026-12-03T15:00:00Z"));
+        midnightStart = fixtures.coupon(2, 0, Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-02T15:00:00Z"));
+        dayBefore = fixtures.coupon(2, 0, Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-02T14:59:59Z"));
+        nextMidnight = fixtures.coupon(2, 0, Instant.parse("2026-12-03T00:00:00Z"), Instant.parse("2026-12-03T15:00:00Z"));
     }
 
     @AfterEach
     void tearDown() {
-        for (long id : couponIds) {
-            admin.update("DELETE FROM issue_requests WHERE coupon_id = ?", id);
-            admin.update("DELETE FROM coupon_issues WHERE coupon_id = ?", id);
-            admin.update("DELETE FROM coupons WHERE id = ?", id);   // 통계 행은 CASCADE
-        }
-        for (long id : userIds) {
-            admin.update("DELETE FROM users WHERE id = ?", id);
-        }
+        fixtures.cleanUp();
         jobRepositoryTestUtils.removeJobExecutions();
     }
 
@@ -170,7 +160,7 @@ class CouponResultJobTest {
 
     private List<Long> statsCouponIds() {
         return admin.queryForList("SELECT coupon_id FROM coupon_stats WHERE coupon_id = ANY(?)", Long.class,
-                (Object) couponIds.toArray(Long[]::new));
+                (Object) fixtures.couponIds().toArray(Long[]::new));
     }
 
     private Map<String, Object> stats(long couponId) {
@@ -180,48 +170,5 @@ class CouponResultJobTest {
     private static Instant instant(Map<String, Object> row, String column) {
         Object value = row.get(column);
         return value == null ? null : ((Timestamp) value).toInstant();
-    }
-
-    private long user() {
-        long id = admin.queryForObject("""
-                INSERT INTO users (provider, provider_id, nickname, role, created_at, updated_at)
-                VALUES ('KAKAO', ?, '배치시험', 'USER', now(), now()) RETURNING id
-                """, Long.class, "batch-" + UUID.randomUUID());
-        userIds.add(id);
-        return id;
-    }
-
-    private long coupon(int total, int issued, Instant start, Instant end) {
-        long id = admin.queryForObject("""
-                INSERT INTO coupons (name, total_quantity, issued_quantity, issue_start_at, issue_end_at,
-                                     version, created_at, updated_at)
-                VALUES ('배치 시험', ?, ?, ?, ?, 0, now(), now()) RETURNING id
-                """, Long.class, total, issued, ts(start), ts(end));
-        couponIds.add(id);
-        return id;
-    }
-
-    private long issue(long couponId, long userId, Instant issuedAt) {
-        return admin.queryForObject(
-                "INSERT INTO coupon_issues (coupon_id, user_id, issued_at) VALUES (?, ?, ?) RETURNING id",
-                Long.class, couponId, userId, ts(issuedAt));
-    }
-
-    private void completed(long couponId, long userId, long issueId) {
-        admin.update("""
-                INSERT INTO issue_requests (request_id, coupon_id, user_id, status, coupon_issue_id, requested_at, processed_at)
-                VALUES (?, ?, ?, 'COMPLETED', ?, now(), now())
-                """, UUID.randomUUID().toString(), couponId, userId, issueId);
-    }
-
-    private void failed(long couponId, long userId, String reason) {
-        admin.update("""
-                INSERT INTO issue_requests (request_id, coupon_id, user_id, status, failure_reason, requested_at, processed_at)
-                VALUES (?, ?, ?, 'FAILED', ?, now(), now())
-                """, UUID.randomUUID().toString(), couponId, userId, reason);
-    }
-
-    private static Timestamp ts(Instant instant) {
-        return Timestamp.from(instant);
     }
 }
