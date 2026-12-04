@@ -288,7 +288,12 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         어느 쪽이 먼저 돌아도 됨. ⚠ 배치가 새 표를 읽어야 하면 그 표의 마이그레이션에 GRANT를 함께(ALTER DEFAULT PRIVILEGES 안 씀 — 무관한 표까지 열림).
         기존 볼륨: `docker compose up -d` → `docker exec coupon-rush-postgres sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh` → coupon-api 재기동(V12).
         테스트 CouponBatchGrantTest(5, 실제 coupon_batch로 접속: 발급 표 읽기만·무관한 표 거부·통계 쓰기·batch에만 CREATE). 초기화 스크립트는 임시 컨테이너로 확인(재실행·비밀번호 변경)
-  - [ ] E3) coupon-batch 모듈 Job / E4) 멱등·재시작 테스트 / E5) CronJob / E6) (선택) 관리자 그래프
+  - [x] E3) coupon-batch 모듈(com.couponrush.batch) — 아래 "결과 집계 배치 (9단계)" 메모. Job couponResultJob = chunk Step 하나
+        (JdbcPagingItemReader 끝난 이벤트 → CouponResultCalculator → CouponResultWriter 지우고 넣기), 파라미터 targetDate(LocalDate),
+        실행기 CouponResultJobRunner(기본 = 어제 KST, --targetDate, --rerun, 종료 코드). 자기 Flyway V1 = Spring Batch 5.2.6 표준 표(batch 스키마).
+        테스트: CouponResultJobTest(4: 날짜 경계·매진·추이·사유·0건·다시 집계), CouponResultJobRunnerTest(3: 어제·이미 성공·--rerun).
+        실제 확인 2026-12-04: 로컬 DB에 bootRun --targetDate=2026-11-07 → 3건 COMPLETED, 같은 날짜 다시 → "이미 성공" 종료 코드 0
+  - [ ] E4) 재시작 테스트(실패 지점부터) / E5) Dockerfile + CronJob / E6) (선택) 관리자 그래프
 - [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
         도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → AWS Load Balancer Controller + ALB(TLS 종료)
@@ -306,6 +311,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
   (`--tests` 필터는 모든 모듈에 걸리므로 모듈 지정 필수). bootRun·test의 작업 폴더는 모듈 폴더 → .env는 ../../infra/.env.
   모듈 간 공유는 계약 모듈만(libs:llm-contract, libs:web-chat-contract) — 엔티티·보안·에러 코드는 공유하지 않는다.
 - 패키지 (coupon-api): com.couponrush.{auth, user, coupon, llm, search, chatbot, global(config, error)}
+- 구조: backend/coupon-batch/ (9단계) = 결과 집계 Spring Batch, com.couponrush.batch.{config, result, run}
 - **패키지 구조 = 기능 우선(package-by-feature), 기능 안에서 계층(Controller → Service → Repository)**. 모든 모듈 같은 규칙 —
   입구(HTTP 컨트롤러 / STOMP 컨트롤러 / MCP 도구 / Kafka 리스너)는 프로토콜만, 업무 흐름은 Service. mapper 없음(JPA Repository가 그 자리).
   2026-11-21 정리: web-chat-service에 WebChatService, mcp-server에 event/EventQueryService를 분리 (llm-service는 이미 Consumer → Processor/Orchestrator).
@@ -1186,7 +1192,28 @@ GET /api/web-chat/rooms/{eventId}/messages?beforeId=&size= → WHERE event_id = 
   Testcontainers Postgres(pgvector 이미지, 데이터베이스 web_chat) + Redis. DB 장애는 `ALTER TABLE web_chat_messages RENAME TO web_chat_messages_broken`( 복구).
   비동기 저장은 Awaitility로 조회 API를 기다림, 테스트마다 새 이벤트 ID(늦게 저장된 앞 테스트 메시지와 안 섞이게).
 
-### Spring Batch 계획 (E, 2026-11-22 결정 — 미구현)
+### 결과 집계 배치 (9단계) — backend/coupon-batch, com.couponrush.batch
+```
+bootRun / CronJob ─▶ CouponResultJobRunner (targetDate = 인자 또는 어제 KST, --rerun 이면 식별 파라미터 rerunAt 추가)
+  └▶ couponResultJob ─ couponResultStep (chunk app.batch.chunk-size 10)
+       리더 endedCouponReader  : coupons WHERE issue_end_at ∈ [그날 0시, 다음 날 0시) KST, id 순 페이지 (재시작 때 마지막 id 다음부터)
+       프로세서 CouponResultCalculator : coupon_issues(수·첫/마지막·매진 = total번째 issued_at·분별) + issue_requests(COMPLETED·FAILED 사유별)
+       라이터 CouponResultWriter : 이벤트마다 통계 3표 DELETE → INSERT (chunk 한 트랜잭션)
+  종료 코드: 0 = COMPLETED 또는 이미 성공한 날짜(JobInstanceAlreadyCompleteException), 1 = 그 밖
+```
+- 접속: coupon_rush + 계정 coupon_batch(COUPON_BATCH_DB_PASSWORD). coupon-api 계정은 받지 않는다. 웹 서버 없음(web-application-type none).
+- **표 위치**: Spring Batch 표는 spring.batch.jdbc.table-prefix=batch.BATCH_, initialize-schema never(Flyway로만). 자기 Flyway는 schemas/default-schema batch,
+  create-schemas false(스키마는 coupon-api V12가 만듦 → coupon-api를 한 번도 안 띄운 DB면 여기서 멈춤), 이력 표 batch.flyway_schema_history.
+  V1 = spring-batch-core 5.2.6 jar의 schema-postgresql.sql 그대로 — **Spring Batch 버전을 올리면 migration SQL을 새 버전으로 추가**.
+- Boot 기본 실행기(spring.batch.job.enabled)는 끔: "인자 없으면 어제"와 --rerun, 이미 성공한 날짜를 실패로 보지 않기 위해 직접 실행기.
+- 시각 기준 coupon_issues.issued_at(비동기도 Redis 판정 시각). 발급 카운터 ≠ 이력 수면 WARN(통계는 이력 기준). 사유 없는 FAILED는 UNKNOWN.
+- 페이지 리더를 고른 이유: 커서 리더는 Step 내내 커서·연결을 쥔다. 페이지는 페이지마다 새 쿼리, 정렬 키(id)로 재시작 위치를 남긴다.
+- 테스트: BatchTestDatabase — 컨테이너에 **coupon-api 마이그레이션 폴더를 직접 적용**(filesystem:../coupon-api/...) 후 coupon_batch 비밀번호 →
+  앱은 coupon_batch로 접속(DynamicPropertyRegistrar). 스키마가 바뀌어 배치 SQL이 깨지면 여기서 먼저 잡힌다. 데이터 준비·정리는 슈퍼유저(admin()).
+  @BatchIntegrationTest(run-on-startup false + @SpringBatchTest), 정리는 JobRepositoryTestUtils.removeJobExecutions().
+- 새 모듈이라 네 Dockerfile에 coupon-batch/build.gradle COPY 추가(규칙). coupon-batch 자기 Dockerfile·CronJob은 E5.
+
+### Spring Batch 계획 (E, 2026-11-22 결정)
 - **기능: 종료된 이벤트 결과 집계** — 끝난 이벤트마다 발급 이력을 읽어 통계 테이블에 저장
   (총 발급 수, 오픈 → 소진까지 걸린 시간, 분 단위 발급 추이, 실패 사유별 건수). 관리자 화면 그래프로 표시(선택).
   배울 것: chunk(묶음 읽기·쓰기), JobParameters(날짜)로 중복 실행 방지, 실패 지점부터 재시작, 다시 돌려도 같은 결과(멱등), 실행 이력.
@@ -1307,6 +1334,7 @@ Redis ─▶ 모든 서버(A 포함)의 WebChatRelayListener (단일 스레드) 
   또는 호스트 `cd backend; .\gradlew :llm-service:bootRun` → 8081 (fake 제공자). 둘 중 하나만
 - MCP 서버 실행: `cd backend; .\gradlew :mcp-server:bootRun` → http://localhost:8082/mcp (coupon-api 8080이 떠 있어야 도구가 동작)
 - 채팅 서버 실행: `cd backend; .\gradlew :web-chat-service:bootRun` → ws://localhost:8083/ws/web-chat (Redis·Postgres의 web_chat 데이터베이스 필요 — 처음 한 번 README 2-3의 20-web-chat-db.sh. 보내기는 coupon-api 티켓으로 연결한 회원만, 화면은 이벤트 상세의 채팅 — Vite 프록시 경유)
+- 결과 집계 배치 실행: `cd backend; .\gradlew :coupon-batch:bootRun --args="--targetDate=2026-11-07"` (인자 없으면 어제 KST, 다시 집계는 `--rerun`. COUPON_BATCH_DB_PASSWORD·coupon-api V12 필요)
 - 수동 확인 절차: docs/manual-check.md (로그인·발급·관리자·AI 문구·장애 격리·예산·모바일, 기록표 포함)
 - 하루 LLM 사용량: `docker exec coupon-rush-redis redis-cli HGETALL "llm:usage:$((Get-Date).ToString('yyyyMMdd'))"`
 - 전체 테스트: `cd backend; .\gradlew test` (모든 모듈). 한 모듈만: `.\gradlew :coupon-api:test`

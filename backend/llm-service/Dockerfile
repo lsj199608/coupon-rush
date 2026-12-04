@@ -13,6 +13,7 @@ COPY coupon-api/build.gradle coupon-api/build.gradle
 COPY llm-service/build.gradle llm-service/build.gradle
 COPY mcp-server/build.gradle mcp-server/build.gradle
 COPY web-chat-service/build.gradle web-chat-service/build.gradle
+COPY coupon-batch/build.gradle coupon-batch/build.gradle
 COPY libs/llm-contract/build.gradle libs/llm-contract/build.gradle
 COPY libs/web-chat-contract/build.gradle libs/web-chat-contract/build.gradle
 RUN chmod +x gradlew && ./gradlew :llm-service:dependencies --no-daemon -q > /dev/null

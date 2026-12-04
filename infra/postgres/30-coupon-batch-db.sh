@@ -22,4 +22,4 @@ SELECT 'CREATE ROLE coupon_batch NOLOGIN'
 ALTER ROLE coupon_batch LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'batch_password';
 EOSQL
 
-echo "coupon_batch 계정 준비 완료 (표 권한은 coupon-api 기동 때 Flyway V12)"
+echo "coupon_batch 계정 준비 완료 — 접속(CONNECT)·표 권한은 coupon-api 를 (다시) 띄울 때 Flyway V12 가 준다. 그 전에는 permission denied for database"

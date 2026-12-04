@@ -183,6 +183,25 @@ cd backend
   로컬에서 두 대: 다른 창에서 `.\gradlew :web-chat-service:bootRun --args="--server.port=8084"`. Redis가 멈추면 보내기가 거절됩니다(`WEB_CHAT_UNAVAILABLE`, 연결은 유지).
   도배 제한도 Redis에서 세므로, 탭이 서로 다른 서버에 붙어도 회원 한 명의 한도는 그대로입니다.
 
+### 2-4. (선택) 결과 집계 배치: coupon-batch (9단계)
+
+끝난 이벤트의 결과(발급 수, 매진까지 걸린 시간, 분 단위 발급 추이, 실패 사유별 건수)를 통계 표 3개에 저장하는 Spring Batch입니다.
+웹 서버가 아니라 **실행하면 Job 한 번 돌고 끝나는 프로그램**입니다. 배포에서는 매일 새벽 3시(KST)에 "어제 끝난 이벤트"를 집계합니다.
+
+준비: `infra/.env`의 `COUPON_BATCH_DB_PASSWORD`와 계정 준비([환경변수](#환경변수) 표 참고), coupon-api를 한 번 띄워 Flyway V11·V12 적용.
+
+```powershell
+cd backend
+.\gradlew :coupon-batch:bootRun                                  # 어제(KST) 끝난 이벤트
+.\gradlew :coupon-batch:bootRun --args="--targetDate=2026-11-07" # 그 날짜
+.\gradlew :coupon-batch:bootRun --args="--targetDate=2026-11-07 --rerun"   # 이미 성공한 날짜를 다시 집계
+```
+
+- 같은 날짜로 이미 성공했으면 실행하지 않고 끝납니다("이미 성공한 날짜라 실행하지 않음", 종료 코드 0). 다시 집계는 `--rerun` — 기존 결과를 지우고 새로 넣어 몇 번 돌려도 같은 결과입니다.
+- 실패하면 종료 코드 1. 같은 날짜로 다시 실행하면 마지막으로 커밋한 이벤트 다음부터 이어서 합니다.
+- 결과: `coupon_stats`, `coupon_stats_minutes`, `coupon_stats_failures`. 실행 이력: `batch` 스키마의 `batch_job_execution` 등 (Spring Batch 표준 표).
+- 접속 계정은 `coupon_batch` — 발급 표는 읽기만, 통계 표만 쓸 수 있습니다.
+
 ### 3. 프론트엔드: Vite (5173)
 
 ```powershell
@@ -224,7 +243,7 @@ http://localhost:5173 에 접속합니다. 프론트엔드에는 환경변수가
 | `POSTGRES_USER` | compose, 백엔드 | DB 계정 (예: `coupon`) |
 | `POSTGRES_PASSWORD` | compose, 백엔드 | DB 비밀번호. 컨테이너를 **처음 만들 때** 적용되며, 나중에 바꾸려면 볼륨을 지우고 다시 만들어야 합니다 |
 | `WEB_CHAT_DB_PASSWORD` | compose, web-chat-service | 채팅 데이터베이스 `web_chat` 전용 계정 비밀번호 (D6). Postgres를 **처음 만들 때** 초기화 스크립트가 계정을 만들고, 기존 볼륨이면 [2-3](#2-3-선택-개발-중-채팅-서버-web-chat-service-8083)의 스크립트를 직접 실행. `POSTGRES_PASSWORD`와 다르게 |
-| `COUPON_BATCH_DB_PASSWORD` | compose, coupon-batch | 배치 전용 계정 `coupon_batch` 비밀번호 (9단계, 계정 이름 고정). 표 권한은 coupon-api Flyway V12가 주고, 비밀번호는 Postgres를 **처음 만들 때** 초기화 스크립트가 넣는다. 기존 볼륨이면 `docker compose up -d` 후 `docker exec coupon-rush-postgres sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh` (여러 번 실행해도 되고, 실행할 때마다 비밀번호를 이 값으로 맞춤). 로컬 Kubernetes(기존 PVC)는 `local-setup.ps1` → `kubectl rollout restart statefulset/postgres -n coupon-rush`(Pod가 새 Secret·스크립트를 받게) → `kubectl exec -n coupon-rush postgres-0 -- sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh` |
+| `COUPON_BATCH_DB_PASSWORD` | compose, coupon-batch | 배치 전용 계정 `coupon_batch` 비밀번호 (9단계, 계정 이름 고정). 표 권한은 coupon-api Flyway V12가 주고, 비밀번호는 Postgres를 **처음 만들 때** 초기화 스크립트가 넣는다. 기존 볼륨이면 `docker compose up -d` 후 `docker exec coupon-rush-postgres sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh` (여러 번 실행해도 되고, 실행할 때마다 비밀번호를 이 값으로 맞춤). **그다음 coupon-api를 다시 띄워야 접속된다** — 접속 권한(CONNECT)은 Flyway V12가 주므로 그 전에는 `permission denied for database`. 계정 이름은 밑줄 `coupon_batch`. 로컬 Kubernetes(기존 PVC)는 `local-setup.ps1` → `kubectl rollout restart statefulset/postgres -n coupon-rush`(Pod가 새 Secret·스크립트를 받게) → `kubectl exec -n coupon-rush postgres-0 -- sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh` |
 | `JWT_SECRET` | 백엔드 | JWT 서명 키, 32바이트 이상 랜덤 문자열.<br>생성: `[Convert]::ToBase64String((1..48 \| % { Get-Random -Max 256 }))` |
 | `KAKAO_CLIENT_ID` / `KAKAO_CLIENT_SECRET` | 백엔드 | 카카오 디벨로퍼스 > 앱 키 "REST API 키" / 보안 > Client Secret |
 | `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET` | 백엔드 | 네이버 개발자센터 > 내 애플리케이션 |
@@ -363,9 +382,10 @@ backend/   Gradle 멀티모듈 루트
   llm-service/  LLM 호출 전담 Spring Boot (Kafka 컨슈머, DB 없음)
   mcp-server/   AI 클라이언트용 MCP 도구 서버 (coupon-api 조회 API 어댑터, DB 없음)
   web-chat-service/ 이벤트별 실시간 채팅방 (WebSocket + STOMP, 자기 DB web_chat — 대화 저장)
+  coupon-batch/ 끝난 이벤트 결과 집계 Spring Batch (실행하고 끝나는 프로세스, 전용 계정 coupon_batch, 실행 이력은 batch 스키마)
   libs/llm-contract/  두 서비스가 주고받는 Kafka 메시지 계약
   libs/web-chat-contract/  coupon-api ↔ web-chat-service 채팅 연결 티켓 계약 (Redis 키·값 모양)
 frontend/  React (src/{api, hooks, components, pages, auth, utils}), Dockerfile + nginx/ (이미지용 Nginx 설정)
-infra/     docker-compose.yml, .env.example, postgres/ (초기화 스크립트: pgvector, web_chat 데이터베이스)
+infra/     docker-compose.yml, .env.example, postgres/ (초기화 스크립트: pgvector, web_chat 데이터베이스, coupon_batch 계정)
 docs/      동시성·Redis·Kafka 설계와 측정 기록
 ```

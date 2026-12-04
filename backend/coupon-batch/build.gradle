@@ -1,0 +1,27 @@
+// 9단계: 끝난 이벤트 결과 집계 배치 (Spring Batch). 실행 → Job 한 번 → 종료하는 프로세스 (웹 서버 아님).
+// coupon-api 와 같은 데이터베이스 coupon_rush 를 쓰되 전용 계정 coupon_batch 로 접속한다 —
+//   발급 표는 읽기만, 통계 표만 쓰기, 실행 이력(BATCH_*)은 자기 스키마 batch (권한은 coupon-api Flyway V12).
+// coupon-api 안에 두지 않는 이유: 오픈 순간 발급 서버 자원을 나눠 쓰지 않고, 서버가 여러 대여도 배치는 한 번만, 따로 배포·실행 이력·재시작.
+// 다른 모듈에 의존하지 않는다 (엔티티 공유 없이 SQL 로 읽는다).
+plugins {
+	id 'org.springframework.boot'
+	id 'io.spring.dependency-management'
+}
+
+dependencies {
+	implementation 'org.springframework.boot:spring-boot-starter-batch'   // spring-batch-core + JDBC
+	implementation 'org.flywaydb:flyway-core'                             // batch 스키마의 BATCH_* 표
+	implementation 'org.flywaydb:flyway-database-postgresql'
+	runtimeOnly 'org.postgresql:postgresql'
+
+	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+	testImplementation 'org.springframework.batch:spring-batch-test'
+	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+	testImplementation 'org.testcontainers:junit-jupiter'
+	testImplementation 'org.testcontainers:postgresql'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+}
