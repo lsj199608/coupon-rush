@@ -199,8 +199,10 @@ cd backend
 
 - 같은 날짜로 이미 성공했으면 실행하지 않고 끝납니다("이미 성공한 날짜라 실행하지 않음", 종료 코드 0). 다시 집계는 `--rerun` — 기존 결과를 지우고 새로 넣어 몇 번 돌려도 같은 결과입니다.
 - 실패하면 종료 코드 1. 같은 날짜로 다시 실행하면 마지막으로 커밋한 이벤트 다음부터 이어서 합니다.
+- `--targetDate`는 **어제까지만** 받습니다. 오늘·미래 날짜는 아직 안 끝난 이벤트가 진행 중 숫자로 저장돼 버려서 거절합니다(종료 코드 1).
 - 결과: `coupon_stats`, `coupon_stats_minutes`, `coupon_stats_failures`. 실행 이력: `batch` 스키마의 `batch_job_execution` 등 (Spring Batch 표준 표).
 - 접속 계정은 `coupon_batch` — 발급 표는 읽기만, 통계 표만 쓸 수 있습니다.
+- 화면: 관리자로 로그인 → 끝난 이벤트 상세의 **[결과 통계 보기 (관리자)]** → `/admin/events/{id}/stats` (요약·시간대별 발급 그래프·실패 사유). 집계 전이면 안내만 나옵니다.
 
 ### 3. 프론트엔드: Vite (5173)
 
@@ -300,7 +302,7 @@ cd backend;  .\gradlew :coupon-api:benchmark   # (선택) 방식별 성능 측�
 저장소 루트에서 실행합니다. 백엔드는 빌드 컨텍스트가 `backend/`(멀티모듈 루트)이고, 이미지 안에서 Gradle로 bootJar만 만듭니다(테스트는 위 명령으로 따로).
 
 ```powershell
-foreach ($m in 'coupon-api','llm-service','mcp-server','web-chat-service') {
+foreach ($m in 'coupon-api','llm-service','mcp-server','web-chat-service','coupon-batch') {
   docker build -f "backend/$m/Dockerfile" -t "coupon-rush/${m}:local" backend
 }
 docker build -t coupon-rush/frontend:local frontend   # npm run build 결과를 담은 Nginx (8080, 비root)
@@ -312,12 +314,12 @@ docker build -t coupon-rush/frontend:local frontend   # npm run build 결과를 
 
 평소 개발은 위의 compose + bootRun + `npm run dev`가 빠릅니다. 이 방법은 "배포하면 이렇게 돈다"를 확인할 때 씁니다. 데이터(DB·Redis·Kafka)는 compose와 **따로**입니다.
 
-준비: Docker Desktop → Settings → Kubernetes → Enable(**kubeadm** 방식 — kind 방식은 로컬 이미지를 못 씀), 위 "서비스 이미지 빌드"로 이미지 5개.
+준비: Docker Desktop → Settings → Kubernetes → Enable(**kubeadm** 방식 — kind 방식은 로컬 이미지를 못 씀), 위 "서비스 이미지 빌드"로 이미지 6개.
 소셜 로그인을 하려면 각 제공자 콘솔에 `http://localhost/login/oauth2/code/{kakao|naver|google}`도 등록합니다(기존 8080 주소는 bootRun용으로 그대로).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File infra/k8s/local-setup.ps1   # 네임스페이스 + Secret(infra/.env에서) + ConfigMap
-kubectl apply -k infra/k8s/overlays/local                            # Postgres·Redis·Kafka + 앱 4개 + 게이트웨이
+kubectl apply -k infra/k8s/overlays/local                            # Postgres·Redis·Kafka + 앱 4개 + 게이트웨이 + 결과 집계 CronJob
 kubectl get pods -n coupon-rush                                      # 8개 모두 Running(1/1)
 ```
 
@@ -327,6 +329,10 @@ kubectl get pods -n coupon-rush                                      # 8개 모�
 - `.env` 값을 바꿨으면 `local-setup.ps1`을 다시 실행한 뒤 같은 rollout restart
 - 내리기: `kubectl delete -k infra/k8s/overlays/local` (데이터는 PVC에 남음). 데이터까지 지우기: `kubectl delete pvc -n coupon-rush --all`
 - 관리자 만들기: `kubectl exec -it postgres-0 -n coupon-rush -- psql -U <POSTGRES_USER> -d <POSTGRES_DB>` 에서 `UPDATE users SET role='ADMIN' WHERE id=<내 id>;` 후 다시 로그인
+- **결과 집계 배치(9단계)**: CronJob `coupon-batch`가 매일 03:00(KST)에 어제 끝난 이벤트를 집계합니다(클러스터가 꺼져 있던 날은 건너뜀).
+  손으로 한 번: `kubectl create job --from=cronjob/coupon-batch coupon-batch-manual-1 -n coupon-rush` → `kubectl logs -n coupon-rush job/coupon-batch-manual-1`.
+  **9단계 전부터 쓰던 클러스터(기존 PVC)**는 배치 계정이 없습니다 — `local-setup.ps1` → coupon-api 이미지 다시 빌드 + `kubectl rollout restart deploy/coupon-api`(V11·V12)
+  → `kubectl rollout restart statefulset/postgres`(새 Secret·스크립트) → `kubectl exec -n coupon-rush postgres-0 -- sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh`
 
 ## AWS EKS로 실행 (8단계, 공부할 때만 켜고 지우기)
 

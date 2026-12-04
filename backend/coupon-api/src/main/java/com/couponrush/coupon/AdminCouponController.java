@@ -5,6 +5,8 @@ import com.couponrush.coupon.dto.CouponResponse;
 import com.couponrush.coupon.dto.CouponStockResponse;
 import com.couponrush.coupon.reconcile.CouponStockReconciler;
 import com.couponrush.coupon.reconcile.StockReconciliationResult;
+import com.couponrush.coupon.stats.CouponStatsQuery;
+import com.couponrush.coupon.stats.CouponStatsResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,10 +25,12 @@ public class AdminCouponController {
 
     private final CouponService couponService;
     private final CouponStockReconciler reconciler;
+    private final CouponStatsQuery statsQuery;
 
-    public AdminCouponController(CouponService couponService, CouponStockReconciler reconciler) {
+    public AdminCouponController(CouponService couponService, CouponStockReconciler reconciler, CouponStatsQuery statsQuery) {
         this.couponService = couponService;
         this.reconciler = reconciler;
+        this.statsQuery = statsQuery;
     }
 
     /** 쿠폰 생성. DB 커밋 후 Redis 에 재고를 적재한다 (이벤트 오픈 전 미리 적재) */
@@ -53,5 +57,14 @@ public class AdminCouponController {
     @GetMapping("/{couponId}/reconciliation")
     public StockReconciliationResult reconcile(@PathVariable Long couponId) {
         return reconciler.reconcile(couponId);
+    }
+
+    /**
+     * 결과 통계 (9단계). coupon-batch 가 끝난 다음 날 새벽에 집계한 값 — 그 전이면 aggregated=false.
+     * 없는 이벤트는 404 COUPON_NOT_FOUND
+     */
+    @GetMapping("/{couponId}/stats")
+    public CouponStatsResponse stats(@PathVariable Long couponId) {
+        return statsQuery.get(couponId);
     }
 }

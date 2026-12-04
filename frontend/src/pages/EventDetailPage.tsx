@@ -1,4 +1,4 @@
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import type { CouponEvent } from '../api/coupons';
 import { errorCodeOf } from '../api/errors';
 import { NotFoundPage } from './NotFoundPage';
@@ -10,6 +10,7 @@ import { WebChatPanel } from '../components/WebChatPanel';
 import { useEventQuery } from '../hooks/useEvents';
 import { statusAt, useServerNow } from '../hooks/useServerClock';
 import { formatCountdown, formatDateTime } from '../utils/format';
+import { adminEventStatsPath } from '../routes';
 
 export function EventDetailPage() {
   const id = Number(useParams().id);
@@ -36,6 +37,7 @@ function EventDetail({ event }: { event: CouponEvent }) {
   const now = useServerNow(event.serverTime);
   const status = statusAt(event, now);
   const untilOpen = new Date(event.issueStartAt).getTime() - now;
+  const { user } = useAuth();
 
   return (
     <>
@@ -43,6 +45,11 @@ function EventDetail({ event }: { event: CouponEvent }) {
         <StatusBadge status={status} />
         <h1>{event.name}</h1>
         {event.description && <p className="event-description">{event.description}</p>}
+        {user?.role === 'ADMIN' && status === 'ENDED' && (
+          <p>
+            <Link to={adminEventStatsPath(event.id)}>결과 통계 보기 (관리자)</Link>
+          </p>
+        )}
       </div>
       <dl className="detail-info">
         <dt>발급 기간</dt>

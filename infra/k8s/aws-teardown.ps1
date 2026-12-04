@@ -108,4 +108,4 @@ if (Get-NativeOutput { kubectl config get-contexts docker-desktop -o name }) { I
 Write-Host ''
 if ($ok) { Write-Host '정리 완료 — 클러스터·NLB·EBS 디스크 없음. 남은 것: ECR 이미지(월 수십 센트)' -ForegroundColor Green }
 else { Write-Host '⚠ 위 경고의 리소스를 지우세요 (남아 있으면 요금이 나간다). 콘솔 청구 화면에서도 확인' -ForegroundColor Yellow }
-Write-Host "  ECR 까지 지우기: foreach (`$n in 'coupon-api','llm-service','mcp-server','web-chat-service','frontend') { aws ecr delete-repository --repository-name coupon-rush/`$n --force --region $Region }"
+Write-Host "  ECR 까지 지우기: foreach (`$n in 'coupon-api','llm-service','mcp-server','web-chat-service','coupon-batch','frontend') { aws ecr delete-repository --repository-name coupon-rush/`$n --force --region $Region }"

@@ -1,0 +1,62 @@
+# 결과 집계 배치 (9단계) — 매일 새벽 3시(한국 시각)에 "어제 끝난 이벤트"를 집계하는 CronJob.
+# Deployment 가 아니다: Pod 가 떠서 Job 한 번 돌고 끝난다(종료 코드 0 성공 / 1 실패). Service·probe 없음.
+#
+# 설정: ConfigMap coupon-batch-config(POSTGRES_HOST/PORT) + Secret coupon-batch(local-setup.ps1: POSTGRES_DB, COUPON_BATCH_DB_PASSWORD)
+#   — coupon-api 계정(POSTGRES_USER/PASSWORD)은 받지 않는다. 접속 계정 coupon_batch 는 application.yml 에 고정
+# 손으로 한 번 돌리기(어제 날짜):  kubectl create job --from=cronjob/coupon-batch coupon-batch-manual-1 -n coupon-rush
+#   결과:  kubectl logs -n coupon-rush job/coupon-batch-manual-1   (다 끝난 Job 은 kubectl delete job … 으로 지운다)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: coupon-batch
+spec:
+  schedule: "0 3 * * *"
+  # 시간대를 정하지 않으면 컨트롤러(노드) 시간대(보통 UTC) 기준 — 03:00 UTC 는 한국 12시라 "어제"는 맞아도 한낮에 돈다
+  timeZone: Asia/Seoul
+  # 앞 실행이 아직 돌면 이번 차례는 건너뜀 (같은 날짜 Job 이 동시에 돌면 Spring Batch 가 하나를 거절하지만, 애초에 띄우지 않는다)
+  concurrencyPolicy: Forbid
+  # 3시에 컨트롤러가 멈춰 있었다가 1시간 안에 돌아오면 늦게라도 실행. 그보다 늦으면 건너뜀 → 그날은 손으로 (--targetDate)
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # 실패하면 Pod 를 한 번 더 띄운다 (DB 순간 장애 대비). 같은 날짜 = 같은 JobInstance 라 Spring Batch 가
+      # 마지막으로 커밋한 이벤트 다음부터 이어서 한다(E4). 원본 불일치 같은 영구 실패는 다시 해도 실패 → 기록만 남고 끝
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800      # 30분 넘게 돌면 멈춤 (멈춘 Job 은 다음 실행 때 같은 날짜가 아니라 그날 "어제"로 돈다)
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: coupon-batch
+        spec:
+          restartPolicy: Never         # 실패한 컨테이너를 같은 Pod 에서 재시작하지 않고 backoffLimit 으로 새 Pod — 실패 기록이 Pod 로 남는다
+          enableServiceLinks: false    # 이유는 postgres.yaml (Service 환경변수가 POSTGRES_PORT 등과 겹침)
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: coupon-batch
+              image: coupon-rush/coupon-batch:local
+              imagePullPolicy: IfNotPresent
+              envFrom:
+                - configMapRef: { name: coupon-batch-config }
+                - secretRef: { name: coupon-batch }
+              env:
+                - name: JAVA_TOOL_OPTIONS
+                  value: -XX:MaxRAMPercentage=75
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits: { memory: 512Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

@@ -7,6 +7,7 @@ import { ChatbotPanel } from './components/ChatbotPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
 import { AdminEventCreatePage } from './pages/AdminEventCreatePage';
+import { AdminEventStatsPage } from './pages/AdminEventStatsPage';
 import { EventDetailPage } from './pages/EventDetailPage';
 import { EventListPage } from './pages/EventListPage';
 import { LoginPage } from './pages/LoginPage';
@@ -38,6 +39,7 @@ export function App() {
               <Route path={ROUTES.myCoupons} element={<MyCouponsPage />} />
               <Route element={<AdminRoute />}>
                 <Route path={ROUTES.adminEventNew} element={<AdminEventCreatePage />} />
+                <Route path={ROUTES.adminEventStats} element={<AdminEventStatsPage />} />
               </Route>
             </Route>
             <Route path="*" element={<NotFoundPage />} />

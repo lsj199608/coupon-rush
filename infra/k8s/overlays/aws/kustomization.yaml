@@ -25,6 +25,9 @@ images:
   - name: coupon-rush/web-chat-service
     newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/web-chat-service
     newTag: aws
+  - name: coupon-rush/coupon-batch
+    newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/coupon-batch
+    newTag: aws
   - name: coupon-rush/frontend
     newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/frontend
     newTag: aws
@@ -56,6 +59,13 @@ patches:
     patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Always
+  # 결과 집계 CronJob(9단계)도 같은 이유로
+  - target:
+      kind: CronJob
+    patch: |-
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy
         value: Always
   # 입구를 NLB 로 (아래 파일)
   - path: gateway-service.yaml

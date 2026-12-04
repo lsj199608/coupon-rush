@@ -80,6 +80,33 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* 관리자 결과 통계 (9단계 E6) — 계열 하나: 막대 색 --series-1, 글자는 글자 색(막대 색을 쓰지 않음), 격자는 옅게 */
+.stats-page { --series-1: #257de0; --grid: #eef0f3; }
+.stats-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 16px 0; }
+.stats-tiles > div { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
+.stats-tiles dt { color: var(--muted); font-size: 14px; }
+.stats-tiles dd { margin: 4px 0 0; }
+.stats-tiles strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.stats-chart { margin: 24px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
+.stats-chart figcaption { display: flex; align-items: baseline; gap: 12px; }
+.stats-chart h2, .stats-failures h2 { font-size: 18px; margin: 0; }
+.stats-chart-plot { position: relative; }
+.stats-chart svg { width: 100%; height: auto; display: block; }
+.stats-chart g:focus { outline: none; }
+.stats-chart g:focus-visible rect { stroke: var(--fg); stroke-width: 1; }
+.stats-bar { fill: var(--series-1); }
+.stats-bar.active { fill: #1660b8; }
+.stats-grid { stroke: var(--grid); stroke-width: 1; }
+.stats-baseline { stroke: var(--muted); stroke-width: 1; }
+.stats-axis { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.stats-tooltip { position: absolute; top: 0; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+  background: var(--fg); color: #fff; font-size: 13px; padding: 4px 8px; border-radius: 6px; }
+.stats-table summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.stats-table table, .stats-failures table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.stats-table th, .stats-table td, .stats-failures th, .stats-failures td { text-align: left; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--border); }
+.stats-failures code { color: var(--muted); font-size: 12px; }
+.stats-footnote { font-size: 13px; }
+
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 .notice { border-radius: 10px; padding: 12px 16px; margin: 16px 0; border: 1px solid var(--border); background: var(--surface); }
 .notice p { margin: 0 0 8px; }

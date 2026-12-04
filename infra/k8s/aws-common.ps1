@@ -7,7 +7,7 @@ $Region       = 'ap-southeast-2'
 $Namespace    = 'coupon-rush'
 $DuckDnsName  = 'couponrush'                       # couponrush.duckdns.org — overlays/aws·certificate.yaml 과 같게
 $Domain       = "$DuckDnsName.duckdns.org"
-$AppImages    = @('coupon-api', 'llm-service', 'mcp-server', 'web-chat-service')   # backend/{모듈}/Dockerfile
+$AppImages    = @('coupon-api', 'llm-service', 'mcp-server', 'web-chat-service', 'coupon-batch')   # backend/{모듈}/Dockerfile
 $CertManagerVersion = 'v1.21.3'                    # 2026-11-29 최신 (GitHub releases)
 $LbcChartVersion    = '3.7.0'                      # eks/aws-load-balancer-controller, 앱 v3.7.0 (2026-11-29 최신)
 

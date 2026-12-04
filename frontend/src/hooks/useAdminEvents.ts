@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createEvent, fetchStockReconciliation } from '../api/admin';
+import { createEvent, fetchCouponStats, fetchStockReconciliation } from '../api/admin';
 import { queryKeys } from '../api/queryKeys';
 
 /** 이벤트 생성. 성공하면 이벤트 목록 캐시를 무효화해 새 이벤트가 바로 보이게 한다 */
@@ -18,5 +18,16 @@ export function useStockCheckQuery(couponId: number | undefined) {
     queryFn: () => fetchStockReconciliation(couponId!),
     enabled: couponId !== undefined,
     staleTime: 0,
+  });
+}
+
+/** 결과 통계 (9단계). 하루 한 번 바뀌는 값이라 창 포커스로 다시 읽지 않는다 */
+export function useCouponStatsQuery(couponId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.couponStats(couponId),
+    queryFn: () => fetchCouponStats(couponId),
+    enabled,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   });
 }

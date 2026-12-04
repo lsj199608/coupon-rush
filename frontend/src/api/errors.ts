@@ -92,6 +92,23 @@ const FAILURE_REASON_MESSAGES: Record<string, string> = {
   STOCK_MISMATCH: '발급 처리 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요.',
 };
 
+/**
+ * 관리자 결과 통계(9단계)에 보이는 실패 사유 설명 — 회원용 메시지(위)와 달리 무슨 일이 있었는지를 적는다.
+ * UNKNOWN = 사유 없이 FAILED 로 남은 요청 (배치가 붙인 이름)
+ */
+const FAILURE_REASON_ADMIN_LABELS: Record<string, string> = {
+  COUPON_ALREADY_ISSUED: 'DB에 이미 발급 이력 (Redis 판정과 어긋남)',
+  PUBLISH_CANCELLED: 'Kafka 발행 실패로 취소된 요청',
+  RETRY_EXHAUSTED: 'DB 저장 재시도를 모두 실패 (DLT)',
+  DATA_INTEGRITY_VIOLATION: 'DB 제약 위반 (회원 없음 등)',
+  STOCK_MISMATCH: 'DB 재고 카운터 불일치',
+  UNKNOWN: '사유 기록 없음',
+};
+
+export function failureReasonAdminLabel(reason: string): string {
+  return FAILURE_REASON_ADMIN_LABELS[reason] ?? reason;
+}
+
 const GENERIC = '문제가 생겼어요. 잠시 후 다시 시도해 주세요.';
 const NETWORK = '서버에 연결할 수 없어요. 네트워크를 확인해 주세요.';
 

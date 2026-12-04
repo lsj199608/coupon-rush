@@ -24,6 +24,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -115,11 +116,13 @@ class CouponResultRestartTest {
 
     @Test
     void 실패하면_실행기의_종료_코드가_1이다() throws Exception {
-        CouponResultJobRunner runner = new CouponResultJobRunner(jobLauncher, couponResultJob, properties, Clock.systemUTC());
+        CouponResultJobRunner runner = new CouponResultJobRunner(jobLauncher, couponResultJob, properties,
+                Clock.fixed(Instant.parse("2026-12-05T18:00:00Z"), ZoneOffset.UTC));   // 12-06 03:00 KST = 대상 날짜 다음 날 새벽
 
         runner.run(new DefaultApplicationArguments("--targetDate=" + TARGET_DATE));
 
         assertThat(runner.getExitCode()).isEqualTo(1);   // CronJob 이 실패로 기록
+        assertThat(statsCount(0, 10)).isEqualTo(10);    // 날짜 거절이 아니라 Job 이 실제로 돌다 실패했다 (첫 묶음은 저장됨)
     }
 
     private static JobParameters parameters() {

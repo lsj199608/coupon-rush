@@ -9,10 +9,15 @@ export const ROUTES = {
   eventDetail: '/events/:id',
   myCoupons: '/me/coupons',
   adminEventNew: '/admin/events/new',
+  adminEventStats: '/admin/events/:id/stats',
   login: '/login',
   oauthCallback: '/oauth/callback',
 } as const;
 
 export function eventPath(id: number): string {
   return ROUTES.eventDetail.replace(':id', String(id));
+}
+
+export function adminEventStatsPath(id: number): string {
+  return ROUTES.adminEventStats.replace(':id', String(id));
 }

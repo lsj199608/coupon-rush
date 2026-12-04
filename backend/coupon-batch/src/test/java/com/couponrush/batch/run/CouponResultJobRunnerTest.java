@@ -75,6 +75,17 @@ class CouponResultJobRunnerTest {
         assertThat(executions()).hasSize(2);
     }
 
+    @Test
+    void 오늘이나_미래_날짜는_실행하지_않고_실패로_끝난다() throws Exception {
+        for (String date : List.of("2026-12-04", "2026-12-12")) {   // CLOCK 의 한국 날짜 = 12-04
+            CouponResultJobRunner runner = runner();
+            runner.run(new DefaultApplicationArguments("--targetDate=" + date));
+
+            assertThat(runner.getExitCode()).as(date).isEqualTo(1);
+        }
+        assertThat(executions()).isEmpty();
+    }
+
     private CouponResultJobRunner runner() {
         return new CouponResultJobRunner(jobLauncher, couponResultJob, properties, CLOCK);
     }

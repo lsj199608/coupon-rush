@@ -297,7 +297,17 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         두 번째 묶음 전체 롤백·Job FAILED(앞 10개만 남음) → 원본 고친 뒤 같은 날짜 → 같은 JobInstance 새 실행이 11번째부터(read 15, 앞 10개 job_execution_id 그대로)
         → 3회차는 JobInstanceAlreadyCompleteException, 실행기 종료 코드 1. 멱등(다시 집계)은 E3 CouponResultJobTest, 권한은 coupon-api CouponBatchGrantTest.
         테스트 데이터 도우미 BatchFixtures로 합침. ⚠ @SpringBatchTest는 테스트 클래스의 "StepExecution을 돌려주는 메서드"를 Step 범위 팩토리로 호출한다 — 그런 도우미 금지
-  - [ ] E5) Dockerfile + CronJob / E6) (선택) 관리자 그래프
+  - [x] E5) 이미지 + CronJob (2026-12-04) — 아래 "결과 집계 배치"의 "배포 (E5)". backend/coupon-batch/Dockerfile(포트·HEALTHCHECK 없음),
+        base/coupon-batch.yaml CronJob(0 3 * * * Asia/Seoul, Forbid, startingDeadline 1h, backoffLimit 1, activeDeadline 30m), ConfigMap coupon-batch-config +
+        Secret coupon-batch(POSTGRES_DB·COUPON_BATCH_DB_PASSWORD), AWS overlay 이미지·imagePullPolicy·AppImages·teardown 목록.
+        + 실행기: **오늘·미래 targetDate 거절(종료 코드 1)** — 진행 중 숫자가 저장되고 그 날짜가 "이미 성공"이 돼 다음 날 실행이 건너뛰어지는 것 방지 (테스트 추가, 10개).
+        로컬 클러스터 확인: 기존 PVC에 계정 준비(local-setup → coupon-api 재빌드·rollout(V11·V12) → postgres rollout → 30번 스크립트) → kubectl create job --from=cronjob → Complete 26초, 어제(12-03) COMPLETED
+  - [x] E6) 관리자 결과 통계 화면 (2026-12-04) — 아래 "프론트엔드"의 "결과 통계" 메모. coupon-api GET /api/admin/coupons/{id}/stats(통계 표 3개 읽기만, REPEATABLE READ,
+        집계 전 aggregated=false, 없으면 404) + 화면 /admin/events/:id/stats(요약 타일·시간대별 발급 막대 SVG·표로 보기·실패 사유 표), 끝난 이벤트 상세에 관리자 링크.
+        테스트: CouponStatsApiTest(4), AdminStatsPage.test.tsx(7), utils/stats.test.ts(13).
+  - [ ] **E6 브라우저 수동 확인 (아직 안 함 — 다음에 할 것)**: bootRun + npm run dev → 관리자 로그인 → compose DB 이벤트 9·10·11(2026-11-07 집계됨)
+        http://localhost:5173/admin/events/9/stats — 요약 타일·그래프(툴팁·Tab·표로 보기)·실패 사유·모바일 폭에서 글자 겹침, 끝난 이벤트 상세의 관리자 링크.
+        통과하면 docs/manual-check.md에 기록하고 9단계를 [x]로
 - [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
         도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → AWS Load Balancer Controller + ALB(TLS 종료)
@@ -688,6 +698,7 @@ frontend/ — Vite 6 + React 19 + TypeScript, react-router-dom 7, @tanstack/reac
 | `/events/:id` | 상세: 기간·남은 수량·카운트다운·[발급 받기] + 이벤트 채팅 | 공개 (발급·채팅 보내기만 로그인) | GET /api/coupons/{id} (3초마다), POST .../issue, GET /api/issue-requests/{id}, POST /api/web-chat/tickets, ws /ws/web-chat, GET /api/web-chat/rooms/{id}/messages |
 | `/me/coupons` | 내 쿠폰 | 로그인 | GET /api/users/me/coupons |
 | `/admin/events/new` | 이벤트 생성 폼(설명 포함) + AI 문구 추천 + Redis 재고 적재 확인 | ADMIN | POST /api/admin/coupons, GET .../reconciliation, POST /api/admin/llm/event-copy, GET /api/admin/llm/requests/{id} |
+| `/admin/events/:id/stats` | 결과 통계(9단계): 요약·시간대별 발급 그래프·실패 사유 (끝난 이벤트 상세의 관리자 링크) | ADMIN | GET /api/admin/coupons/{id}/stats |
 | `/login` | 카카오·네이버·구글 버튼 | 공개 | (페이지 이동) /oauth2/authorization/{provider} |
 | `/oauth/callback` | 로그인 완료 처리 후 원래 화면으로 | 공개 | POST /api/auth/refresh |
 | 그 외 | NotFoundPage (없는 이벤트·/events/abc 포함) | 공개 | — |
@@ -811,6 +822,14 @@ frontend/ — Vite 6 + React 19 + TypeScript, react-router-dom 7, @tanstack/reac
   채팅 서버가 Origin(5173)을 허용 목록과 비교하고, 프록시는 브라우저 Origin을 그대로 넘긴다. /api/web-chat/tickets 는 8080 그대로.
 - 한계: 끊긴 동안 50개가 넘게 오가면 다시 읽은 최신 페이지와 그 전 사이가 빌 수 있다(위로 [이전 대화 보기]를 누르면 채워짐). 구독 SUBSCRIBE가 서버에 등록되기 전
   수 ms 사이의 메시지는 놓칠 수 있다(RECEIPT로 기다리면 없앨 수 있으나 단순 브로커가 SUBSCRIBE 영수증을 보장하지 않아 보류).
+
+#### 결과 통계 (9단계 E6, pages/AdminEventStatsPage + components/IssueTimelineChart + utils/stats)
+- 값은 coupon-batch가 끝난 다음 날 새벽에 만든 **확정 결과** — 화면은 다시 읽지 않는다(staleTime 1분, 포커스 재조회 끔). 집계 전이면 "새벽 3시 배치 뒤" 안내.
+- 그래프: 차트 라이브러리 없이 SVG 하나(막대 하나 = 1분). 서버는 발급이 있던 분만 주므로 **빈 분을 0으로 채운다**(빼면 "1분에 다 나감"과 "3시간에 걸침"이 같은 모양).
+  120개를 넘으면 5·10·30분… 구간으로 묶음(toBuckets). 계열 하나라 범례 없음·색 #257de0 하나(dataviz 검사기 통과), 막대 ≤ 24px·위만 둥글게,
+  누적은 눈금이 달라 같은 축에 겹치지 않고 툴팁·"표로 보기"에만(축 두 개 금지). 막대마다 넓은 투명 영역 + tabIndex로 마우스·키보드 모두 툴팁.
+- 실패 사유는 관리자용 설명(errors.failureReasonAdminLabel) + 코드. 소진·이미 발급 같은 Redis 즉시 거절은 기록이 없어 안 나온다고 화면에 적어 둠.
+- 백엔드: coupon/stats/CouponStatsQuery(JdbcTemplate — 배치가 쓰는 표라 엔티티 없음), 세 SELECT를 REPEATABLE READ 한 트랜잭션으로(배치 재집계와 섞이지 않게).
 
 #### 발급 폴링 구조 (hooks/useIssueCoupon)
 ```
@@ -1215,7 +1234,11 @@ bootRun / CronJob ─▶ CouponResultJobRunner (targetDate = 인자 또는 어�
 - 테스트: BatchTestDatabase — 컨테이너에 **coupon-api 마이그레이션 폴더를 직접 적용**(filesystem:../coupon-api/...) 후 coupon_batch 비밀번호 →
   앱은 coupon_batch로 접속(DynamicPropertyRegistrar). 스키마가 바뀌어 배치 SQL이 깨지면 여기서 먼저 잡힌다. 데이터 준비·정리는 슈퍼유저(admin()).
   @BatchIntegrationTest(run-on-startup false + @SpringBatchTest), 정리는 JobRepositoryTestUtils.removeJobExecutions().
-- 새 모듈이라 네 Dockerfile에 coupon-batch/build.gradle COPY 추가(규칙). coupon-batch 자기 Dockerfile·CronJob은 E5.
+- 새 모듈이라 네 Dockerfile에 coupon-batch/build.gradle COPY 추가(규칙) — 이제 다섯 Dockerfile이 서로의 build.gradle을 모두 COPY한다.
+- **배포 (E5)**: CronJob coupon-batch(base/coupon-batch.yaml). timeZone 없으면 노드 시간대(UTC)라 03:00 UTC = 한국 정오에 돈다 → Asia/Seoul 명시.
+  concurrencyPolicy Forbid, startingDeadlineSeconds 3600(1시간 넘게 놓치면 건너뜀 → 그날은 손으로 --targetDate), backoffLimit 1(재시도 = 같은 날짜 → Spring Batch가 이어서),
+  restartPolicy Never(실패 Pod가 기록으로 남음), 성공·실패 이력 3개씩. 손으로: `kubectl create job --from=cronjob/coupon-batch coupon-batch-manual-1 -n coupon-rush`.
+  날짜를 지정하려면 `--dry-run=client -o yaml`로 뽑아 containers[0].args에 `--targetDate=…` 추가 후 apply. Windows Git Bash에서 kubectl exec에 컨테이너 경로를 넘길 땐 MSYS_NO_PATHCONV=1.
 
 ### Spring Batch 계획 (E, 2026-11-22 결정)
 - **기능: 종료된 이벤트 결과 집계** — 끝난 이벤트마다 발급 이력을 읽어 통계 테이블에 저장

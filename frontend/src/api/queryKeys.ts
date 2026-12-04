@@ -12,6 +12,7 @@ export const queryKeys = {
   eventSearch: (query: string) => ['event-search', 'query', query] as const,
   eventSearchRequest: (requestId: string) => ['event-search', 'request', requestId] as const,
   stockCheck: (couponId: number) => ['admin', 'stock-check', couponId] as const,
+  couponStats: (couponId: number) => ['admin', 'coupon-stats', couponId] as const,
   llmRequest: (requestId: string) => ['admin', 'llm-requests', requestId] as const,
   chatbotSessions: ['chatbot', 'sessions'] as const,
   chatbotSession: (sessionId: number) => ['chatbot', 'sessions', sessionId] as const,

@@ -97,6 +97,10 @@ Set-Secret 'mcp-server' @{
     MCP_SERVICE_TOKEN  = $mcpToken
     INTERNAL_API_TOKEN = $internalToken
 }
+Set-Secret 'coupon-batch' @{   # 9단계 CronJob — 배치 계정 비밀번호만 (coupon-api 계정은 주지 않는다)
+    POSTGRES_DB              = Get-Required 'POSTGRES_DB'
+    COUPON_BATCH_DB_PASSWORD = Get-Required 'COUPON_BATCH_DB_PASSWORD'
+}
 Set-Secret 'web-chat-service' @{
     WEB_CHAT_DB_USER     = $(if ($values['WEB_CHAT_DB_USER']) { $values['WEB_CHAT_DB_USER'] } else { 'web_chat' })
     WEB_CHAT_DB_PASSWORD = Get-Required 'WEB_CHAT_DB_PASSWORD'
