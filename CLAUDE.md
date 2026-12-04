@@ -11,7 +11,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 - Message Queue: Kafka
 - Auth: Spring Security OAuth2 Client (카카오/네이버/구글) + JWT
 - Frontend: React + Vite + TypeScript, TanStack Query
-- Infra: Docker Compose (로컬), 8단계에서 AWS EKS 배포 (2026-11-29 결정: EKS 시드니 + DuckDNS + NLB + cert-manager — docs/aws-deploy.md, 10단계에서 도메인 + ALB + ACM)
+- Infra: Docker Compose (로컬), 8단계에서 AWS EKS 배포 (2026-11-29 결정: EKS 시드니 + DuckDNS + NLB + cert-manager — docs/aws-deploy.md, 11단계에서 도메인 + ALB + ACM)
 - LLM: Anthropic 공식 Java SDK (com.anthropic:anthropic-java, llm-service에만). 처음엔 Spring AI 예정이었으나 7단계에서 변경 —
   구조화된 출력·거절(stop_reason=refusal)·사용 토큰·상태코드별 예외를 SDK가 그대로 제공해 재시도·서킷·예산 판정이 정확해서
 
@@ -40,7 +40,8 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 7. LLM 기능 (이벤트 문구 생성 → 자연어 검색 → 챗봇) + WebSocket 채팅방(D)
 8. AWS + Kubernetes 배포 (2026-11-24 순서 변경: Spring Batch보다 먼저)
 9. Spring Batch (종료된 이벤트 결과 집계)
-10. 관리형으로 옮기기 (Spring Batch 다음 — 마지막): ① 도메인 + ALB + ACM (2026-11-29 결정) ② Postgres만 AWS RDS로 (2026-11-24 결정)
+10. 모니터링 — Prometheus + Grafana (2026-12-04 추가: 관리형으로 옮기기 전에 — 옮기기 전후를 지표로 비교하려고)
+11. 관리형으로 옮기기 (모니터링 다음 — 마지막): ① 도메인 + ALB + ACM (2026-11-29 결정) ② Postgres만 AWS RDS로 (2026-11-24 결정)
 
 ## 진행 상황
 작업 단계가 끝날 때마다 이 섹션을 갱신하고 함께 커밋한다. (여러 PC에서 이어서 작업하기 위함)
@@ -206,7 +207,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 - [x] 8. AWS + Kubernetes 배포 (2026-12-03 완료) — 2026-11-24 결정: Spring Batch보다 먼저, 먼저 로컬 Kubernetes(Docker Desktop)에서 끝까지 동작시킨다(8-0~8-6 완료).
       **2026-11-29 결정: EKS(시드니, 무료 플랜) + DuckDNS + NLB + cert-manager** — 결정·이유·비교·파일·실행 순서·비용은 **docs/aws-deploy.md**.
       데이터 저장소(2026-11-24 결정): Postgres·Redis·Kafka 모두 **클러스터 안**(StatefulSet + PersistentVolume) — 비용이 거의 안 늘고
-      로컬 Kubernetes 매니페스트를 그대로 쓴다. 관리형은 10단계(MSK는 비용 때문에 안 함). 같은 도메인 + 리버스 프록시 구조 유지(CORS 없음),
+      로컬 Kubernetes 매니페스트를 그대로 쓴다. 관리형은 11단계(MSK는 비용 때문에 안 함). 같은 도메인 + 리버스 프록시 구조 유지(CORS 없음),
       상세 조회 1초 캐시(D5 대신), /internal/** 은 밖으로 내보내지 않음.
       ⚠ **요금이 나가는 명령(ECR push, eksctl create cluster 등)은 실행 전에 사용자에게 확인받는다.**
       **로컬 Kubernetes 계획 (2026-11-26)**: 매니페스트 = 평범한 YAML + Kustomize(infra/k8s/base + overlays/local, 나중에 overlays/aws, Helm 안 씀),
@@ -306,7 +307,15 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         집계 전 aggregated=false, 없으면 404) + 화면 /admin/events/:id/stats(요약 타일·시간대별 발급 막대 SVG·표로 보기·실패 사유 표), 끝난 이벤트 상세에 관리자 링크.
         테스트: CouponStatsApiTest(4), AdminStatsPage.test.tsx(7), utils/stats.test.ts(13).
   - [x] E6 브라우저 수동 확인 2026-12-04 (docs/manual-check.md N1~N5): compose DB 이벤트 9·10·11 — 요약·그래프 툴팁·Tab·표로 보기·실패 사유·관리자 링크·모바일 폭
-- [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤
+- [ ] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가, 아직 시작 안 함). 제안 순서(한 번에 하나):
+  - [ ] 10-1) 앱 4개 지표 내보내기: micrometer-registry-prometheus + /actuator/prometheus 를 **관리 포트**(서비스 포트와 분리)에만 —
+        밖(게이트웨이)에는 안 보이고 Prometheus만 읽는다. JVM·HTTP·Hikari·Kafka 클라이언트 지표는 자동
+  - [ ] 10-2) compose에 Prometheus + Grafana (호스트 bootRun 앱을 수집), 데이터 소스·대시보드는 파일로 git에 두고 기동 때 자동 적재
+  - [ ] 10-3) 업무 지표: 발급 결과별 건수, Kafka 컨슈머 랙, LLM 토큰·요청 결과, 채팅 연결 수 → 프로젝트 대시보드
+  - [ ] 10-4) 알림 규칙 (오류율, 랙 증가, 앱 다운)
+  - [ ] 10-5) (나중) 로컬 Kubernetes → AWS에 올리기
+  - 미정: 처음부터 로컬 Kubernetes에서 할지 (제안은 compose 먼저)
+- [ ] 11. 관리형으로 옮기기 (마지막) — 배포·배치·모니터링이 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
         도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → AWS Load Balancer Controller + ALB(TLS 종료)
         → 게이트웨이 nginx는 http 그대로 + real_ip(set_real_ip_from = VPC 대역, X-Forwarded-For). OAuth 콘솔 콜백을 새 도메인으로. 바뀌는 건 게이트웨이 앞부분뿐

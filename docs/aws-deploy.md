@@ -17,7 +17,7 @@
 | 리전 | **시드니 ap-southeast-2** | 새 가입 방식(2026-09~)의 프로젝트가 시드니에 묶여 있다. 다른 리전 = 유료 플랜 업그레이드 + 고급 기능 활성화. 학습용이라 지연(왕복 약 130~150ms)은 문제 아님 |
 | 플랜 | **무료 플랜 유지** | 크레딧을 넘는 요금이 청구되지 않는다(소진되면 계정이 멈춤). 시드니 EKS 콘솔·클러스터 생성 화면 접근 확인함 |
 | 도메인 | **DuckDNS** `couponrush.duckdns.org` (무료) | 구글 OAuth는 IP 주소 콜백을 받지 않는다(공개 TLD 필요, localhost만 예외). DuckDNS는 A/TXT만 되고 CNAME이 안 돼서 ACM은 못 씀 |
-| 인증서 | **cert-manager + Let's Encrypt** (HTTP-01) | ACME 확인·Secret·갱신을 직접 다뤄 본다. ALB + ACM(실무 표준)은 10단계 ①에서 도메인을 사서 비교 |
+| 인증서 | **cert-manager + Let's Encrypt** (HTTP-01) | ACME 확인·Secret·갱신을 직접 다뤄 본다. ALB + ACM(실무 표준)은 11단계 ①에서 도메인을 사서 비교 |
 | 입구 | **NLB(TCP 통과) → 게이트웨이 nginx가 TLS 종료** | AWS Load Balancer Controller가 NLB를 만든다. target-type ip + 클라이언트 IP 보존 |
 | Elastic IP | **안 씀** | NLB는 살아 있는 동안 AZ마다 고정 IP를 가진다. 클러스터를 다시 만들면 IP는 바뀌지만 도메인은 그대로라 DuckDNS만 갱신(스크립트), OAuth 재등록 불필요. 월 약 $3.6 절약 |
 | 노드 | **m7i-flex.large(8GB / 2 vCPU) 2대, 온디맨드** (2026-12-02 t3.large에서 변경) | Pod 요청 메모리 합 약 4.5GB + 시스템 Pod. 노드당 Pod 최대 29(VPC CNI — Pod마다 실제 IP). 2대라 rolling update·PDB가 의미 있음. **무료 플랜은 무료 등급 타입만 띄운다** — t3.large는 RunInstances가 "not eligible for Free Tier"로 거절(`aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true` → t3.micro/small, m7i-flex.large, c7i-flex.large 등) |
@@ -143,7 +143,7 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
   유료 플랜에서는 프로젝트마다 월 지출 한도(최소 $20, 닿으면 그달 프로젝트 정지). 크레딧 만료일은 FAQ에 6개월/12개월이 섞여 있음 → 콘솔 청구 화면에서 확인.
 - 청구 화면에서 사용량을 가끔 본다 (무료 플랜은 넘는 요금이 없는 대신 크레딧이 바닥나면 계정이 닫힌다).
 
-## 6. 나중에 (10단계 ① 도메인 + ALB + ACM)
+## 6. 나중에 (11단계 ① 도메인 + ALB + ACM)
 
 도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → ALB(TLS 종료).
 게이트웨이 nginx는 http 그대로 + real_ip(set_real_ip_from = VPC 대역, X-Forwarded-For). OAuth 콘솔 콜백을 새 도메인으로. 바뀌는 건 게이트웨이 앞부분뿐.
