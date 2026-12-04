@@ -224,6 +224,7 @@ http://localhost:5173 에 접속합니다. 프론트엔드에는 환경변수가
 | `POSTGRES_USER` | compose, 백엔드 | DB 계정 (예: `coupon`) |
 | `POSTGRES_PASSWORD` | compose, 백엔드 | DB 비밀번호. 컨테이너를 **처음 만들 때** 적용되며, 나중에 바꾸려면 볼륨을 지우고 다시 만들어야 합니다 |
 | `WEB_CHAT_DB_PASSWORD` | compose, web-chat-service | 채팅 데이터베이스 `web_chat` 전용 계정 비밀번호 (D6). Postgres를 **처음 만들 때** 초기화 스크립트가 계정을 만들고, 기존 볼륨이면 [2-3](#2-3-선택-개발-중-채팅-서버-web-chat-service-8083)의 스크립트를 직접 실행. `POSTGRES_PASSWORD`와 다르게 |
+| `COUPON_BATCH_DB_PASSWORD` | compose, coupon-batch | 배치 전용 계정 `coupon_batch` 비밀번호 (9단계, 계정 이름 고정). 표 권한은 coupon-api Flyway V12가 주고, 비밀번호는 Postgres를 **처음 만들 때** 초기화 스크립트가 넣는다. 기존 볼륨이면 `docker compose up -d` 후 `docker exec coupon-rush-postgres sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh` (여러 번 실행해도 되고, 실행할 때마다 비밀번호를 이 값으로 맞춤). 로컬 Kubernetes(기존 PVC)는 `local-setup.ps1` → `kubectl rollout restart statefulset/postgres -n coupon-rush`(Pod가 새 Secret·스크립트를 받게) → `kubectl exec -n coupon-rush postgres-0 -- sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh` |
 | `JWT_SECRET` | 백엔드 | JWT 서명 키, 32바이트 이상 랜덤 문자열.<br>생성: `[Convert]::ToBase64String((1..48 \| % { Get-Random -Max 256 }))` |
 | `KAKAO_CLIENT_ID` / `KAKAO_CLIENT_SECRET` | 백엔드 | 카카오 디벨로퍼스 > 앱 키 "REST API 키" / 보안 > Client Secret |
 | `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET` | 백엔드 | 네이버 개발자센터 > 내 애플리케이션 |
@@ -346,7 +347,7 @@ DBeaver 새 연결(PostgreSQL): Host `localhost`, Port **`15432`**, Database·Us
 | 증상 | 원인 / 해결 |
 |---|---|
 | bootRun이 `Could not resolve placeholder 'POSTGRES_DB'` | `infra/.env`가 없음, 또는 `:coupon-api:bootRun`이 아닌 다른 작업 폴더에서 실행함 (`.env`를 `backend/coupon-api` 기준 `../../infra/.env`로 찾음) |
-| `docker compose up`이 `POSTGRES_PASSWORD 를 설정하세요` (또는 `WEB_CHAT_DB_PASSWORD`) | `infra/.env`의 필수 값이 비어 있음 |
+| `docker compose up`이 `POSTGRES_PASSWORD 를 설정하세요` (또는 `WEB_CHAT_DB_PASSWORD`·`COUPON_BATCH_DB_PASSWORD`) | `infra/.env`의 필수 값이 비어 있음 |
 | web-chat-service 기동이 `database "web_chat" does not exist` 또는 `password authentication failed for user "web_chat"` | 기존 볼륨이라 초기화 스크립트가 안 돎 → [2-3](#2-3-선택-개발-중-채팅-서버-web-chat-service-8083)의 `20-web-chat-db.sh` 직접 실행. 비밀번호를 나중에 바꿨다면 스크립트는 기존 계정 비밀번호를 바꾸지 않으므로 `ALTER ROLE web_chat PASSWORD '...'` |
 | DB 접속이 `password authentication failed` | 볼륨이 예전 비밀번호로 만들어짐. 로컬 데이터라면 `docker compose down -v` 후 다시 `up` |
 | 화면 API가 전부 실패, Vite 터미널에 `http proxy error ... ECONNREFUSED` | 백엔드(8080)가 떠 있지 않음 |

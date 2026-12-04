@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>9단계 Spring Batch — 테이블 설계 (ERD)</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<style>
+  body { font-family: "Malgun Gothic", system-ui, sans-serif; max-width: 1200px; margin: 24px auto; padding: 0 16px; color: #222; line-height: 1.6; }
+  h1 { font-size: 24px; } h2 { margin-top: 40px; border-bottom: 2px solid #ddd; padding-bottom: 4px; }
+  .legend span { display: inline-block; padding: 2px 8px; margin-right: 8px; border-radius: 4px; font-size: 13px; }
+  .old { background: #eef1f5; } .new { background: #e3f5e1; } .meta { background: #fff1d6; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f4f4f4; } code { background: #f2f2f2; padding: 0 4px; border-radius: 3px; }
+  .box { background: #fafafa; border-left: 4px solid #4a8; padding: 8px 14px; margin: 12px 0; }
+  .warn { border-left-color: #d80; }
+  .mermaid { background: #fff; border: 1px solid #eee; padding: 12px; }
+</style>
+</head>
+<body>
+<h1>9단계 Spring Batch — 종료된 이벤트 결과 집계 (테이블 설계 초안)</h1>
+<p class="legend"><span class="old">기존 테이블 (읽기만)</span><span class="new">새 통계 테이블 (public, coupon-api Flyway V11)</span><span class="meta">Spring Batch 실행 이력 (batch 스키마)</span></p>
+
+<h2>1. 전체 관계</h2>
+<pre class="mermaid">
+erDiagram
+    coupons ||--o{ coupon_issues : "발급 이력"
+    coupons ||--o{ issue_requests : "비동기 요청 결과"
+    coupons ||--o| coupon_stats : "이벤트당 1행 (새)"
+    coupons ||--o{ coupon_stats_minutes : "분 단위 추이 (새)"
+    coupons ||--o{ coupon_stats_failures : "실패 사유별 (새)"
+
+    coupons {
+        BIGINT id PK
+        VARCHAR name
+        INTEGER total_quantity
+        INTEGER issued_quantity
+        TIMESTAMPTZ issue_start_at
+        TIMESTAMPTZ issue_end_at "이 값으로 '어제 끝난 이벤트'를 고른다"
+    }
+    coupon_issues {
+        BIGINT id PK
+        BIGINT coupon_id FK
+        BIGINT user_id FK
+        TIMESTAMPTZ issued_at "비동기도 Lua 판정 시각(requestedAt)"
+    }
+    issue_requests {
+        VARCHAR request_id PK
+        BIGINT coupon_id FK
+        BIGINT user_id
+        VARCHAR status "COMPLETED / FAILED"
+        VARCHAR failure_reason
+        TIMESTAMPTZ requested_at
+    }
+    coupon_stats {
+        BIGINT coupon_id PK, FK
+        INTEGER total_quantity "집계 당시 값 복사"
+        INTEGER issued_count "coupon_issues 행 수"
+        INTEGER completed_request_count "issue_requests COMPLETED"
+        INTEGER failed_request_count "issue_requests FAILED"
+        TIMESTAMPTZ first_issued_at "NULL = 발급 0건"
+        TIMESTAMPTZ last_issued_at
+        TIMESTAMPTZ sold_out_at "NULL = 다 안 나감"
+        BIGINT sold_out_millis "오픈 → 소진 (ms)"
+        BIGINT job_execution_id "어느 실행이 만들었나 (FK 없음)"
+        TIMESTAMPTZ aggregated_at
+    }
+    coupon_stats_minutes {
+        BIGINT coupon_id PK, FK
+        TIMESTAMPTZ minute_at PK "분 시작 시각 (date_trunc)"
+        INTEGER issued_count "그 1분 동안"
+        INTEGER cumulative_count "그 분까지 누적"
+    }
+    coupon_stats_failures {
+        BIGINT coupon_id PK, FK
+        VARCHAR failure_reason PK
+        INTEGER request_count
+    }
+</pre>
+
+<h2>2. Spring Batch 실행 이력 (batch 스키마, coupon-batch 소유)</h2>
+<p>Spring Batch가 정한 표준 테이블이라 직접 설계하지 않는다. 공식 <code>schema-postgresql.sql</code>을 coupon-batch Flyway V1로 그대로 넣는다 (컬럼 일부만 표시).</p>
+<pre class="mermaid">
+erDiagram
+    BATCH_JOB_INSTANCE ||--o{ BATCH_JOB_EXECUTION : "같은 Job + 같은 파라미터 = 인스턴스 1개, 실행은 여러 번(재시작)"
+    BATCH_JOB_EXECUTION ||--o{ BATCH_JOB_EXECUTION_PARAMS : "targetDate 등"
+    BATCH_JOB_EXECUTION ||--o{ BATCH_STEP_EXECUTION : "Step 실행"
+    BATCH_JOB_EXECUTION ||--|| BATCH_JOB_EXECUTION_CONTEXT : "재시작용 상태"
+    BATCH_STEP_EXECUTION ||--|| BATCH_STEP_EXECUTION_CONTEXT : "어디까지 읽었나"
+
+    BATCH_JOB_INSTANCE {
+        BIGINT JOB_INSTANCE_ID PK
+        VARCHAR JOB_NAME
+        VARCHAR JOB_KEY "식별 파라미터 해시"
+    }
+    BATCH_JOB_EXECUTION {
+        BIGINT JOB_EXECUTION_ID PK
+        BIGINT JOB_INSTANCE_ID FK
+        VARCHAR STATUS "COMPLETED / FAILED ..."
+        TIMESTAMP START_TIME
+        TIMESTAMP END_TIME
+    }
+    BATCH_JOB_EXECUTION_PARAMS {
+        BIGINT JOB_EXECUTION_ID FK
+        VARCHAR PARAMETER_NAME
+        VARCHAR PARAMETER_VALUE
+        CHAR IDENTIFYING
+    }
+    BATCH_STEP_EXECUTION {
+        BIGINT STEP_EXECUTION_ID PK
+        BIGINT JOB_EXECUTION_ID FK
+        VARCHAR STEP_NAME
+        BIGINT READ_COUNT
+        BIGINT WRITE_COUNT
+        BIGINT COMMIT_COUNT
+        BIGINT ROLLBACK_COUNT
+    }
+    BATCH_JOB_EXECUTION_CONTEXT {
+        BIGINT JOB_EXECUTION_ID PK, FK
+        TEXT SERIALIZED_CONTEXT
+    }
+    BATCH_STEP_EXECUTION_CONTEXT {
+        BIGINT STEP_EXECUTION_ID PK, FK
+        TEXT SERIALIZED_CONTEXT
+    }
+</pre>
+
+<h2>3. 컬럼 계산 방법</h2>
+<table>
+<tr><th>컬럼</th><th>계산</th><th>메모</th></tr>
+<tr><td>issued_count</td><td><code>COUNT(*) FROM coupon_issues WHERE coupon_id = ?</code></td><td>coupons.issued_quantity와 다르면 WARN 로그 (대조 점검과 같은 불변식)</td></tr>
+<tr><td>completed / failed_request_count</td><td><code>issue_requests</code> 상태별 COUNT</td><td>sync 모드로 발급된 이벤트는 0 (동기 방식은 요청 결과를 따로 남기지 않음)</td></tr>
+<tr><td>first / last_issued_at</td><td><code>MIN / MAX(issued_at)</code></td><td>비동기도 issued_at = Lua 판정 시각이라 "언제 받았나"로 써도 된다</td></tr>
+<tr><td>sold_out_at</td><td>issued_at 순서로 total_quantity번째 행의 issued_at</td><td>발급 수 &lt; 총 수량이면 NULL</td></tr>
+<tr><td>sold_out_millis</td><td>sold_out_at − issue_start_at</td><td>"오픈 몇 초 만에 매진" 그래프용</td></tr>
+<tr><td>coupon_stats_minutes</td><td><code>date_trunc('minute', issued_at)</code>별 COUNT + 누적 합</td><td>발급이 없던 분은 행을 만들지 않는다 (화면에서 0으로 채움)</td></tr>
+<tr><td>coupon_stats_failures</td><td><code>issue_requests WHERE status='FAILED' GROUP BY failure_reason</code></td><td>DB 단계 실패만 (아래 주의)</td></tr>
+</table>
+
+<div class="box warn"><b>주의 — "소진·이미 발급" 거절 수는 집계할 수 없다.</b> 이 거절은 Redis Lua에서 바로 응답하고 아무 데도 기록하지 않는다(요청 경로에 DB 접근 없음이 설계 원칙).
+그래서 실패 사유 표에는 DB 저장 단계 실패(DATA_INTEGRITY_VIOLATION, RETRY_EXHAUSTED, PUBLISH_CANCELLED 등)만 들어간다.
+거절 수까지 보고 싶으면 Lua에서 Redis 카운터(HINCRBY)를 올리는 방법이 있지만 발급 경로를 바꾸는 일이라 이번 범위에서는 빼는 것을 추천한다.</div>
+
+<h2>4. 설계 이유</h2>
+<table>
+<tr><th>결정</th><th>이유</th></tr>
+<tr><td>통계 테이블은 <b>public 스키마, coupon-api Flyway</b>가 만든다</td><td>나중에 관리자 화면에서 보여 줄 쪽이 coupon-api라서. 배치는 쓰기만 한다 (계정 권한으로 고정)</td></tr>
+<tr><td>표를 3개로 나눔</td><td>이벤트당 1행(요약) / 분당 N행(추이) / 사유당 N행. 실패 사유가 늘어나도 컬럼을 추가할 필요 없음</td></tr>
+<tr><td>PK = coupon_id (+ 분 / 사유), 자체 id 없음</td><td>"이벤트 하나에 결과 하나"를 DB가 보장 → 두 번 돌아도 행이 두 배가 되지 않는다</td></tr>
+<tr><td>다시 집계 = <b>그 이벤트의 3개 표 행을 지우고 새로 넣기</b> (한 트랜잭션)</td><td>멱등: 몇 번 돌려도 같은 결과. 중간에 죽으면 롤백돼 반쪽 결과가 남지 않음</td></tr>
+<tr><td>total_quantity를 통계에 복사</td><td>집계 당시 값을 같이 남겨 둔다 (그래프가 coupons를 다시 읽지 않아도 됨)</td></tr>
+<tr><td>job_execution_id는 FK 없음</td><td>batch 스키마는 다른 주인(coupon-batch) — 스키마 사이 FK를 걸면 이력 정리(삭제)가 막힌다</td></tr>
+<tr><td>통계 → coupons FK는 둠</td><td>같은 스키마·같은 주인이고, 없는 이벤트의 통계가 생기는 버그를 막는다</td></tr>
+</table>
+
+<h2>5. 계정 권한 (coupon_batch)</h2>
+<table>
+<tr><th>대상</th><th>권한</th></tr>
+<tr><td>coupons, coupon_issues, issue_requests</td><td>SELECT만</td></tr>
+<tr><td>coupon_stats, coupon_stats_minutes, coupon_stats_failures</td><td>SELECT, INSERT, UPDATE, DELETE</td></tr>
+<tr><td>batch 스키마</td><td>주인 (BATCH_* 생성·쓰기, coupon-batch Flyway 이력도 여기)</td></tr>
+<tr><td>users, llm_requests, chatbot_* 등 나머지</td><td>권한 없음</td></tr>
+</table>
+</body>
+<script>mermaid.initialize({ startOnLoad: true, theme: "default", er: { useMaxWidth: true } });</script>
+</html>

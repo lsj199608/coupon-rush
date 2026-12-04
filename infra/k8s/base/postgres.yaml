@@ -1,7 +1,7 @@
 # Postgres (8-2) — compose 의 postgres 와 같은 이미지·초기화 스크립트. 데이터베이스 coupon_rush(coupon-api) + web_chat(web-chat-service)
 #
-# Secret postgres (local-setup.ps1 이 infra/.env 에서 필요한 키만): POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD / WEB_CHAT_DB_USER / WEB_CHAT_DB_PASSWORD
-# ConfigMap postgres-init (local-setup.ps1 이 infra/postgres/ 파일 그대로): init.sql(pgvector), 20-web-chat-db.sh — 빈 볼륨으로 처음 뜰 때만 실행
+# Secret postgres (local-setup.ps1 이 infra/.env 에서 필요한 키만): POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD / WEB_CHAT_DB_USER / WEB_CHAT_DB_PASSWORD / COUPON_BATCH_DB_PASSWORD
+# ConfigMap postgres-init (local-setup.ps1 이 infra/postgres/ 파일 그대로): init.sql(pgvector), 20-web-chat-db.sh, 30-coupon-batch-db.sh(9단계) — 빈 볼륨으로 처음 뜰 때만 실행
 apiVersion: v1
 kind: Service
 metadata:

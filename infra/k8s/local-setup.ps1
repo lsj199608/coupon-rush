@@ -62,13 +62,14 @@ if (-not (kubectl get namespace $namespace --ignore-not-found -o name)) {
     if ($LASTEXITCODE -ne 0) { throw '네임스페이스 생성 실패' }
 }
 
-# 2. Secret postgres — Postgres Pod 와 초기화 스크립트(20-web-chat-db.sh)가 읽는 값만
+# 2. Secret postgres — Postgres Pod 와 초기화 스크립트(20-web-chat-db.sh, 30-coupon-batch-db.sh)가 읽는 값만
 Set-Secret 'postgres' @{
     POSTGRES_DB          = Get-Required 'POSTGRES_DB'
     POSTGRES_USER        = Get-Required 'POSTGRES_USER'
     POSTGRES_PASSWORD    = Get-Required 'POSTGRES_PASSWORD'
     WEB_CHAT_DB_USER     = $(if ($values['WEB_CHAT_DB_USER']) { $values['WEB_CHAT_DB_USER'] } else { 'web_chat' })
     WEB_CHAT_DB_PASSWORD = Get-Required 'WEB_CHAT_DB_PASSWORD'
+    COUPON_BATCH_DB_PASSWORD = Get-Required 'COUPON_BATCH_DB_PASSWORD'   # 30-coupon-batch-db.sh (9단계)
 }
 
 # 3. 앱 Secret (8-3) — 앱마다 그 앱이 읽는 비밀값만. 비밀이 아닌 설정은 base/kustomization.yaml 의 configMapGenerator
@@ -101,7 +102,7 @@ Set-Secret 'web-chat-service' @{
     WEB_CHAT_DB_PASSWORD = Get-Required 'WEB_CHAT_DB_PASSWORD'
 }
 
-# 4. ConfigMap postgres-init — infra/postgres/ 의 init.sql, 20-web-chat-db.sh 그대로 (빈 볼륨 첫 기동 때만 실행됨)
+# 4. ConfigMap postgres-init — infra/postgres/ 의 init.sql, 20-web-chat-db.sh, 30-coupon-batch-db.sh 그대로 (빈 볼륨 첫 기동 때만 실행됨)
 $initDir = Join-Path $infra 'postgres'   # 변수로: --from-file=(식) 은 PowerShell 이 인자 두 개로 나눈다
 kubectl create configmap postgres-init -n $namespace "--from-file=$initDir" --dry-run=client -o yaml | kubectl apply -f -
 if ($LASTEXITCODE -ne 0) { throw 'ConfigMap postgres-init 생성 실패' }

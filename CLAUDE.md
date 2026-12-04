@@ -278,6 +278,17 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
           preStop 있음/없음 GET·POST 모두 실패 0(노드 2대·초당 6~7건에선 차이 안 드러남 → 설정 유지).
           ⚠ AWS CLI 설치 전에 연 셸은 kubectl이 `exec: executable aws not found` → 새 셸에서
 - [ ] 9. Spring Batch — 2026-11-22 결정: 후보 ①(종료된 이벤트 결과 집계), 별도 모듈 coupon-batch. 아래 "Spring Batch 계획 (E)"
+  - 2026-12-04 결정: 매일 새벽 3시(KST) CronJob, 대상 = 어제(한국 날짜) 끝난 이벤트(Job 파라미터 targetDate). Redis 거절(소진·이미 발급) 수는 집계 안 함
+    (Lua가 기록하지 않음 — 발급 경로를 바꾸지 않는다), 실패 사유 표는 issue_requests FAILED(DB 저장 단계)만. ERD: docs/erd/stage9-batch-erd.html
+  - [x] E1) V11 통계 표 coupon_stats(이벤트당 1행) / coupon_stats_minutes(분 단위) / coupon_stats_failures(사유별), PK = 이벤트(+분/사유),
+        CHECK로 말이 안 되는 결과 거부(발급 > 총 수량, 매진 시각 ↔ 발급 수 불일치 등), coupons FK ON DELETE CASCADE(파생 데이터). 테스트 CouponStatsSchemaTest(11)
+  - [x] E2) 배치 계정 coupon_batch(이름 고정): **권한은 coupon-api Flyway V12**(표를 만드는 쪽이 GRANT — 초기화 스크립트 시점엔 통계 표가 없음),
+        계정이 없으면 NOLOGIN으로 만들고 CONNECT·batch 스키마(주인 coupon_batch)·발급 3표 SELECT·통계 3표 SELECT/INSERT/UPDATE/DELETE.
+        **비밀번호는 infra/postgres/30-coupon-batch-db.sh**(새 env COUPON_BATCH_DB_PASSWORD, compose·local-setup Secret postgres 필수) — 실행마다 LOGIN + 비밀번호를 .env 값으로 맞춤.
+        어느 쪽이 먼저 돌아도 됨. ⚠ 배치가 새 표를 읽어야 하면 그 표의 마이그레이션에 GRANT를 함께(ALTER DEFAULT PRIVILEGES 안 씀 — 무관한 표까지 열림).
+        기존 볼륨: `docker compose up -d` → `docker exec coupon-rush-postgres sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh` → coupon-api 재기동(V12).
+        테스트 CouponBatchGrantTest(5, 실제 coupon_batch로 접속: 발급 표 읽기만·무관한 표 거부·통계 쓰기·batch에만 CREATE). 초기화 스크립트는 임시 컨테이너로 확인(재실행·비밀번호 변경)
+  - [ ] E3) coupon-batch 모듈 Job / E4) 멱등·재시작 테스트 / E5) CronJob / E6) (선택) 관리자 그래프
 - [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
         도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → AWS Load Balancer Controller + ALB(TLS 종료)
@@ -1151,7 +1162,7 @@ GET /api/web-chat/rooms/{eventId}/messages?beforeId=&size= → WHERE event_id = 
 - 구성: 같은 Postgres 컨테이너에 데이터베이스 `web_chat`(이름 고정) + 전용 계정(WEB_CHAT_DB_USER, 기본 web_chat, 슈퍼유저 아님, web_chat의 주인).
   web-chat-service DataSource = jdbc:postgresql://POSTGRES_HOST:POSTGRES_PORT/web_chat, 자기 Flyway(web-chat-service/src/main/resources/db/migration, V1부터).
   **coupon_rush 의 PUBLIC CONNECT를 거뒀다** → web_chat 계정은 접속부터 거절("User does not have CONNECT privilege"). coupon-api 계정(슈퍼유저)은 영향 없음.
-  ⚠ 9단계(Spring Batch) coupon_batch 계정은 coupon_rush 에 `GRANT CONNECT`가 따로 필요하다.
+  9단계 coupon_batch 계정의 coupon_rush CONNECT는 coupon-api Flyway V12가 따로 준다.
 - 초기화: infra/postgres/20-web-chat-db.sh (docker-entrypoint-initdb.d, 빈 볼륨 첫 생성 때만 자동). psql 변수 + `\gexec`로 "없으면 만들기" → 여러 번 실행해도 됨,
   단 이미 있는 계정의 비밀번호는 바꾸지 않는다. **기존 볼륨**: `docker compose up -d`(env·마운트 반영해 컨테이너 재생성, 볼륨 유지) 후
   `docker exec coupon-rush-postgres sh /docker-entrypoint-initdb.d/20-web-chat-db.sh`. .sh 는 .gitattributes 로 LF 고정(CRLF면 컨테이너 sh 가 실패).

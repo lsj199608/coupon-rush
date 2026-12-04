@@ -11,6 +11,8 @@ services:
       # web-chat-service 의 자기 데이터베이스 web_chat 계정 (D6) — 초기화 스크립트 20-web-chat-db.sh 가 읽는다
       WEB_CHAT_DB_USER: ${WEB_CHAT_DB_USER:-web_chat}
       WEB_CHAT_DB_PASSWORD: ${WEB_CHAT_DB_PASSWORD:?infra/.env 에 WEB_CHAT_DB_PASSWORD 를 설정하세요}
+      # 배치 전용 계정 coupon_batch 비밀번호 (9단계) — 초기화 스크립트 30-coupon-batch-db.sh 가 읽는다
+      COUPON_BATCH_DB_PASSWORD: ${COUPON_BATCH_DB_PASSWORD:?infra/.env 에 COUPON_BATCH_DB_PASSWORD 를 설정하세요}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
