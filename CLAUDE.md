@@ -277,7 +277,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
           클라이언트 IP 보존(Redis 검색 한도 키 = 실제 공인 IP), NetworkPolicy 실제 차단(llm-service 외 → mcp-server 시간 초과 — 로컬에선 안 지켜졌음),
           preStop 있음/없음 GET·POST 모두 실패 0(노드 2대·초당 6~7건에선 차이 안 드러남 → 설정 유지).
           ⚠ AWS CLI 설치 전에 연 셸은 kubectl이 `exec: executable aws not found` → 새 셸에서
-- [ ] 9. Spring Batch — 2026-11-22 결정: 후보 ①(종료된 이벤트 결과 집계), 별도 모듈 coupon-batch. 아래 "Spring Batch 계획 (E)"
+- [x] 9. Spring Batch (2026-12-04 완료) — 2026-11-22 결정: 후보 ①(종료된 이벤트 결과 집계), 별도 모듈 coupon-batch. 아래 "Spring Batch 계획 (E)"
   - 2026-12-04 결정: 매일 새벽 3시(KST) CronJob, 대상 = 어제(한국 날짜) 끝난 이벤트(Job 파라미터 targetDate). Redis 거절(소진·이미 발급) 수는 집계 안 함
     (Lua가 기록하지 않음 — 발급 경로를 바꾸지 않는다), 실패 사유 표는 issue_requests FAILED(DB 저장 단계)만. ERD: docs/erd/stage9-batch-erd.html
   - [x] E1) V11 통계 표 coupon_stats(이벤트당 1행) / coupon_stats_minutes(분 단위) / coupon_stats_failures(사유별), PK = 이벤트(+분/사유),
@@ -305,9 +305,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
   - [x] E6) 관리자 결과 통계 화면 (2026-12-04) — 아래 "프론트엔드"의 "결과 통계" 메모. coupon-api GET /api/admin/coupons/{id}/stats(통계 표 3개 읽기만, REPEATABLE READ,
         집계 전 aggregated=false, 없으면 404) + 화면 /admin/events/:id/stats(요약 타일·시간대별 발급 막대 SVG·표로 보기·실패 사유 표), 끝난 이벤트 상세에 관리자 링크.
         테스트: CouponStatsApiTest(4), AdminStatsPage.test.tsx(7), utils/stats.test.ts(13).
-  - [ ] **E6 브라우저 수동 확인 (아직 안 함 — 다음에 할 것)**: bootRun + npm run dev → 관리자 로그인 → compose DB 이벤트 9·10·11(2026-11-07 집계됨)
-        http://localhost:5173/admin/events/9/stats — 요약 타일·그래프(툴팁·Tab·표로 보기)·실패 사유·모바일 폭에서 글자 겹침, 끝난 이벤트 상세의 관리자 링크.
-        통과하면 docs/manual-check.md에 기록하고 9단계를 [x]로
+  - [x] E6 브라우저 수동 확인 2026-12-04 (docs/manual-check.md N1~N5): compose DB 이벤트 9·10·11 — 요약·그래프 툴팁·Tab·표로 보기·실패 사유·관리자 링크·모바일 폭
 - [ ] 10. 관리형으로 옮기기 (마지막) — 배포·배치가 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
         도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → AWS Load Balancer Controller + ALB(TLS 종료)
