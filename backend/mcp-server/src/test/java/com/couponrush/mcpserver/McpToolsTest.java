@@ -53,6 +53,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
         "server.port=18082",
+        // 관리 포트(10-1)는 임의 번호로 — 고정 포트(DEFINED_PORT)라 application.yml 의 9082 가 그대로 쓰이면 bootRun 중인 mcp-server 와 겹친다
+        "management.server.port=0",
         "app.mcp.allowed-hosts=localhost:18082",
         "app.mcp.search.wait-timeout=1s",
         "app.mcp.search.poll-interval=50ms",

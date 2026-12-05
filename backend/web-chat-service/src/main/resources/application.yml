@@ -49,8 +49,21 @@ app:
       page-size: 50                          # 지난 대화 조회 기본 개수
       max-page-size: 100
 
+# 관리(actuator) 설정 — 10-1에서 지표 내보내기를 추가하며 포트를 나눴다 (이유는 coupon-api application.yml 과 같음)
+#   서비스 포트 8083 : WebSocket·지난 대화 API + Kubernetes probe(/livez, /readyz)
+#   관리 포트   9083 : /actuator/health(전체 상태), /actuator/prometheus(지표)
 management:
+  server:
+    port: 9083   # 서비스 포트 + 1000. 바꾸려면 환경변수 MANAGEMENT_SERVER_PORT
   endpoints:
     web:
       exposure:
-        include: health
+        include: health, prometheus   # 여기 없는 엔드포인트(env, beans, heapdump 등)는 열리지 않는다
+  endpoint:
+    health:
+      probes:
+        enabled: true             # liveness·readiness 그룹 (예전엔 Kubernetes 매니페스트의 환경변수로만 켰다)
+        add-additional-paths: true  # 두 그룹을 서비스 포트에도 /livez, /readyz 로 (probe 가 서비스 포트 상태를 보게)
+  metrics:
+    tags:
+      application: web-chat-service   # 모든 지표에 붙는 공통 태그 — Grafana 에서 앱별로 나눠 본다

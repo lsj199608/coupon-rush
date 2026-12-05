@@ -44,7 +44,6 @@ configMapGenerator:
       # 게이트웨이가 보내는 X-Forwarded-* 를 믿는다 (Tomcat RemoteIpValve — 사설망 주소에서 온 요청만):
       # OAuth redirect_uri 의 {baseUrl} = http://localhost, getRemoteAddr = 브라우저 IP (비로그인 검색 한도)
       - SERVER_FORWARDHEADERSSTRATEGY=native
-      - MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED=true
   - name: llm-service-config
     literals:
       - REDIS_HOST=redis
@@ -52,15 +51,14 @@ configMapGenerator:
       - KAFKA_BOOTSTRAP_SERVERS=kafka-0.kafka.coupon-rush.svc.cluster.local:9092
       - MCP_SERVER_URL=http://mcp-server:8082/mcp
       - LLM_PROVIDER=fake
-      - MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED=true
   - name: mcp-server-config
     literals:
+      # 관리 포트 9082 도 이 주소를 따른다 (application.yml management.server.address = ${server.address})
       - SERVER_ADDRESS=0.0.0.0
       # Host 헤더 허용 목록 (DNS 리바인딩 방지): 클러스터 안 이름 + port-forward 로 쓸 때의 localhost
       - APP_MCP_ALLOWEDHOSTS=mcp-server:8082,localhost:8082,127.0.0.1:8082
       - APP_MCP_COUPONAPI_BASEURL=http://coupon-api:8080
       - APP_MCP_FRONTENDBASEURL=http://localhost
-      - MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED=true
   - name: web-chat-service-config
     literals:
       - POSTGRES_HOST=postgres
@@ -68,7 +66,6 @@ configMapGenerator:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - APP_WEBCHAT_ALLOWEDORIGINS=http://localhost
-      - MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED=true
   - name: coupon-batch-config
     literals:
       - POSTGRES_HOST=postgres

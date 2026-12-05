@@ -39,7 +39,7 @@ docker logs coupon-rush-llm-service | Select-String "LLM 제공자"   # → "LLM
 # 터미널 2 — coupon-api (8080)
 cd backend
 .\gradlew :coupon-api:bootRun
-# 새 터미널에서: curl.exe http://localhost:8080/actuator/health → {"status":"UP",...}
+# 새 터미널에서: curl.exe http://localhost:9080/actuator/health → {"status":"UP",...}  (10-1부터 관리 포트 9080)
 # 처음 뜰 때 Flyway 가 V5(llm_requests), V6(coupons.description)을 적용한다
 ```
 

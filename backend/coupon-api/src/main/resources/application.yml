@@ -163,11 +163,29 @@ app:
       # refresh token 쿠키의 Secure 속성. 로컬(http)에서는 false, HTTPS 배포 시 true
       secure: ${AUTH_COOKIE_SECURE:false}
 
+# 관리(actuator) 설정 — 10-1에서 지표 내보내기를 추가하며 포트를 나눴다
+#   서비스 포트 8080 : 사용자 요청 + Kubernetes probe(/livez, /readyz)
+#   관리 포트   9080 : /actuator/health(전체 상태), /actuator/prometheus(지표)
+#   왜 나누나: 지표에는 URL·내부 구조·메모리 상태가 드러난다. 게이트웨이·Kubernetes Service 는 서비스 포트만 연결하므로
+#             관리 포트는 "경로 규칙을 깜빡해도" 구조적으로 밖에서 닿지 않는다. 읽는 쪽은 Prometheus(10-2)뿐
 management:
+  server:
+    port: 9080   # 서비스 포트 + 1000 (llm-service 9081, mcp-server 9082, web-chat-service 9083). 바꾸려면 환경변수 MANAGEMENT_SERVER_PORT
   endpoints:
     web:
       exposure:
-        include: health
+        # 여기 없는 엔드포인트(env, beans, heapdump 등)는 관리 포트에서도 열리지 않는다
+        include: health, prometheus
   endpoint:
     health:
       show-components: always   # db, redis 상태를 개별로 확인 (상세 정보는 노출 안 함)
+      probes:
+        enabled: true           # liveness·readiness 그룹. 예전엔 Kubernetes 매니페스트에서 환경변수로만 켰다 → 어디서 띄워도 같게
+        # 두 그룹을 서비스 포트에도 /livez, /readyz 로 연다. probe 가 관리 포트만 보면 서비스 포트(Tomcat 요청 스레드·연결)가
+        # 막혀도 "살아 있음"으로 보일 수 있어서 — Spring Boot 문서 권장 방식
+        add-additional-paths: true
+  metrics:
+    tags:
+      # 모든 지표에 붙는 공통 태그 — Grafana 에서 앱별로 나눠 본다.
+      # spring.application.name 은 coupon-rush 라서(1단계 이름) 따로 적는다
+      application: coupon-api

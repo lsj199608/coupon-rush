@@ -66,7 +66,12 @@ public class SecurityConfig {
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/actuator/health/**").permitAll()
+                        // actuator (10-1): 이 보안 설정은 서비스 포트 8080 과 관리 포트 9080 모두에 걸린다.
+                        //   /actuator/health·/actuator/prometheus 는 관리 포트에만 있다 — 서비스 포트로 오면 열어 줘도 404.
+                        //   관리 포트는 밖(게이트웨이·Service)에 연결되지 않아서 인증 대신 "닿을 수 있는 곳"으로 막는다
+                        //   (Prometheus 는 토큰을 들고 오지 않는다).
+                        //   /livez·/readyz 는 서비스 포트의 Kubernetes probe 용 — 상태(UP/DOWN)만 나간다
+                        .requestMatchers("/actuator/health/**", "/actuator/prometheus", "/livez", "/readyz").permitAll()
                         // access token 이 만료된 상태에서 호출하는 API 라 인증 없이 허용 (refresh token 쿠키로 검증)
                         .requestMatchers(HttpMethod.POST, "/api/auth/refresh").permitAll()
                         // 쿠폰 정보(남은 수량)는 로그인 전에도 이벤트 페이지에서 볼 수 있게 공개

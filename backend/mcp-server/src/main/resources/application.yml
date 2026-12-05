@@ -33,8 +33,24 @@ app:
       # (사람은 Authorization: Bearer {coupon-api access token} — 이 값과 무관)
       service-token: ${MCP_SERVICE_TOKEN:}
 
+# 관리(actuator) 설정 — 10-1에서 지표 내보내기를 추가하며 포트를 나눴다 (이유는 coupon-api application.yml 과 같음)
+#   서비스 포트 8082 : MCP(/mcp) + Kubernetes probe(/livez, /readyz)
+#   관리 포트   9082 : /actuator/health(전체 상태), /actuator/prometheus(지표)
 management:
+  server:
+    port: 9082   # 서비스 포트 + 1000. 바꾸려면 환경변수 MANAGEMENT_SERVER_PORT
+    # 관리 포트는 server.address 를 물려받지 않는다(따로 안 적으면 모든 주소에 열림) → 서비스 포트와 같은 주소로 맞춘다.
+    # 로컬 = 127.0.0.1(이 PC 안에서만), Kubernetes = SERVER_ADDRESS=0.0.0.0 이 여기에도 그대로 들어간다
+    address: ${server.address:127.0.0.1}
   endpoints:
     web:
       exposure:
-        include: health
+        include: health, prometheus   # 여기 없는 엔드포인트(env, beans, heapdump 등)는 열리지 않는다
+  endpoint:
+    health:
+      probes:
+        enabled: true             # liveness·readiness 그룹 (예전엔 Kubernetes 매니페스트의 환경변수로만 켰다)
+        add-additional-paths: true  # 두 그룹을 서비스 포트에도 /livez, /readyz 로 (probe 가 서비스 포트 상태를 보게)
+  metrics:
+    tags:
+      application: mcp-server     # 모든 지표에 붙는 공통 태그 — Grafana 에서 앱별로 나눠 본다

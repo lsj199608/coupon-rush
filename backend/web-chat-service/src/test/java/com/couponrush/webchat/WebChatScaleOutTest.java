@@ -249,6 +249,9 @@ class WebChatScaleOutTest {
         RedisConnectionDetails.Standalone standalone = redis.getStandalone();
         return new SpringApplicationBuilder(WebChatServiceApplication.class).run(
                 "--server.port=0",
+                // 관리 포트(10-1)도 임의 번호로 — 없으면 application.yml 의 9083 을 써서 bootRun 중인 채팅 서버와 겹친다
+                // (A 는 @SpringBootTest RANDOM_PORT 가 관리 포트까지 알아서 임의로 바꾼다)
+                "--management.server.port=0",
                 "--spring.data.redis.host=" + standalone.getHost(),
                 "--spring.data.redis.port=" + standalone.getPort(),
                 "--spring.datasource.url=" + jdbc.getJdbcUrl(),

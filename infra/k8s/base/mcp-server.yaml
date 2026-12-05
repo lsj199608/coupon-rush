@@ -48,16 +48,22 @@ spec:
           ports:
             - name: http
               containerPort: 8082
+            # 10-1: 관리 포트 — /actuator/health·/actuator/prometheus. Service 에는 넣지 않는다(밖·다른 Pod 로 안 나감),
+            # Prometheus 는 10-5에서 Pod 주소로 직접 읽는다
+            - name: management
+              containerPort: 9082
+          # probe 는 서비스 포트의 /livez·/readyz (10-1 전엔 /actuator/health/liveness·readiness). 관리 포트를 보면
+          # 서비스 포트(요청 스레드·연결)가 막혀도 살아 있다고 볼 수 있어서 서비스 포트에 둔다 — application.yml add-additional-paths
           startupProbe:
-            httpGet: { path: /actuator/health/liveness, port: http }
+            httpGet: { path: /livez, port: http }
             periodSeconds: 2
             failureThreshold: 60
           livenessProbe:
-            httpGet: { path: /actuator/health/liveness, port: http }
+            httpGet: { path: /livez, port: http }
             periodSeconds: 10
             failureThreshold: 3
           readinessProbe:
-            httpGet: { path: /actuator/health/readiness, port: http }
+            httpGet: { path: /readyz, port: http }
             periodSeconds: 5
           resources:
             requests: { cpu: 100m, memory: 256Mi }

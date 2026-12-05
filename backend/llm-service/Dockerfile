@@ -34,6 +34,9 @@ USER app
 
 # 8081 은 헬스체크(actuator)용 — compose 에서 호스트로 열지 않는다 (공개 API 없음)
 EXPOSE 8081
+# 10-1: 관리 포트 — /actuator/health(전체 상태)·/actuator/prometheus(지표). 문서용 표시일 뿐 compose 는 호스트로 열지 않는다
+EXPOSE 9081
+# 헬스체크는 관리 포트의 전체 상태(DB·Redis 등 포함)를 본다 — 10-1에서 /actuator/health 가 관리 포트로 옮겨 갔다
 HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=5 \
-    CMD curl -fs http://localhost:8081/actuator/health || exit 1
+    CMD curl -fs http://localhost:9081/actuator/health || exit 1
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

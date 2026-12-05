@@ -76,11 +76,22 @@ app:
         service-token: ${MCP_SERVICE_TOKEN:}   # mcp-server 와 같은 값. 비어 있으면 챗봇은 도구를 못 써서 LLM_UNAVAILABLE
         request-timeout: 25s                   # 도구 호출 1회 (search_events 는 AI 검색을 최대 20초 기다린다)
 
+# 관리(actuator) 설정 — 10-1에서 지표 내보내기를 추가하며 포트를 나눴다 (이유는 coupon-api application.yml 과 같음)
+#   서비스 포트 8081 : Kubernetes probe(/livez, /readyz)만 (이 앱은 공개 API 가 없다)
+#   관리 포트   9081 : /actuator/health(전체 상태), /actuator/prometheus(지표 — Kafka 컨슈머·LLM 호출 시간 등)
 management:
+  server:
+    port: 9081   # 서비스 포트 + 1000. 바꾸려면 환경변수 MANAGEMENT_SERVER_PORT
   endpoints:
     web:
       exposure:
-        include: health
+        include: health, prometheus   # 여기 없는 엔드포인트(env, beans, heapdump 등)는 열리지 않는다
   endpoint:
     health:
       show-components: always
+      probes:
+        enabled: true             # liveness·readiness 그룹 (예전엔 Kubernetes 매니페스트의 환경변수로만 켰다)
+        add-additional-paths: true  # 두 그룹을 서비스 포트에도 /livez, /readyz 로 (probe 가 서비스 포트 상태를 보게)
+  metrics:
+    tags:
+      application: llm-service    # 모든 지표에 붙는 공통 태그 — Grafana 에서 앱별로 나눠 본다

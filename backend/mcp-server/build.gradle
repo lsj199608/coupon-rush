@@ -14,6 +14,9 @@ dependencies {
 	// 서블릿 컨테이너(MCP Streamable HTTP 전송이 HttpServlet) + RestClient(coupon-api 호출)
 	implementation 'org.springframework.boot:spring-boot-starter-web'
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	// 10-1: actuator 가 모은 지표(micrometer)를 Prometheus 텍스트 형식으로 /actuator/prometheus 에 내놓는다.
+	//   버전은 Boot BOM 이 정한다. 관리 포트(application.yml management.server.port)에서만 열린다
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 
 	// 코어(서버·클라이언트·서블릿 전송) + Jackson 2 매퍼 (Boot 3.5 는 Jackson 2). Spring AI 는 쓰지 않는다
 	implementation "io.modelcontextprotocol.sdk:mcp-core:${mcpSdkVersion}"

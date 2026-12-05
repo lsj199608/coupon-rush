@@ -307,9 +307,21 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         집계 전 aggregated=false, 없으면 404) + 화면 /admin/events/:id/stats(요약 타일·시간대별 발급 막대 SVG·표로 보기·실패 사유 표), 끝난 이벤트 상세에 관리자 링크.
         테스트: CouponStatsApiTest(4), AdminStatsPage.test.tsx(7), utils/stats.test.ts(13).
   - [x] E6 브라우저 수동 확인 2026-12-04 (docs/manual-check.md N1~N5): compose DB 이벤트 9·10·11 — 요약·그래프 툴팁·Tab·표로 보기·실패 사유·관리자 링크·모바일 폭
-- [ ] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가, 아직 시작 안 함). 제안 순서(한 번에 하나):
-  - [ ] 10-1) 앱 4개 지표 내보내기: micrometer-registry-prometheus + /actuator/prometheus 를 **관리 포트**(서비스 포트와 분리)에만 —
-        밖(게이트웨이)에는 안 보이고 Prometheus만 읽는다. JVM·HTTP·Hikari·Kafka 클라이언트 지표는 자동
+- [ ] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가). 제안 순서(한 번에 하나):
+  - [x] 10-1) 앱 4개 지표 내보내기 (2026-12-05): micrometer-registry-prometheus(runtimeOnly) + /actuator/prometheus 를 **관리 포트**에만 —
+        서비스 포트 + 1000(coupon-api 9080, llm-service 9081, mcp-server 9082, web-chat-service 9083). 게이트웨이·Service는 서비스 포트만 연결 →
+        경로 규칙과 무관하게 밖에서 안 닿음. exposure = health, prometheus만(env·heapdump 등 안 열림), 공통 태그 application={앱 이름}.
+        **probe는 서비스 포트 /livez·/readyz**(probes.enabled + add-additional-paths, Spring 권장 — 관리 포트만 보면 서비스 포트가 막혀도 살아 있다고 봄).
+        k8s probe 경로 변경 + containerPort management(Service에는 안 넣음), 환경변수 MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED 삭제(yml로),
+        Dockerfile HEALTHCHECK = 관리 포트 /actuator/health(전체 상태, 의미 유지). mcp-server 관리 포트는 management.server.address = ${server.address}
+        (관리 포트는 server.address를 물려받지 않음 → 로컬 127.0.0.1, 클러스터 0.0.0.0 — bootRun으로 두 포트 모두 127.0.0.1 확인).
+        coupon-api 보안: /actuator/prometheus·/livez·/readyz permitAll (보안 설정은 두 포트 모두에 걸림, 관리 포트는 네트워크로 막음).
+        테스트: 모듈마다 ManagementPortTest(RANDOM_PORT 실제 서버 — 관리 포트 지표·태그, 서비스 포트엔 actuator 없음, probe 200, env 안 열림).
+        **테스트 메모**: @SpringBootTest는 지표 내보내기를 끈다 → @AutoConfigureObservability(tracing = false)로 켜야 /actuator/prometheus가 생김.
+        없는 주소는 coupon-api에서 /error(로그인 필요)로 가 비로그인엔 401(404 아님). 고정 포트 테스트(McpToolsTest, WebChatScaleOutTest의 B)는 management.server.port=0.
+        **발견(10-2에서 볼 것)**: web-chat-service는 커넥션 풀 지표가 hikaricp_*가 아니라 jdbc_connections_max/min만 나옴(사용 중·유휴 없음), coupon-api는 hikaricp_* 정상.
+        coupon-batch는 짧게 끝나는 프로세스라 제외(필요하면 Pushgateway 또는 실행 이력 표).
+        k8s·Docker 이미지 반영은 다시 빌드할 때(다음에 클러스터를 켤 때 coupon-api·llm-service·mcp-server·web-chat-service 이미지 재빌드 + apply)
   - [ ] 10-2) compose에 Prometheus + Grafana (호스트 bootRun 앱을 수집), 데이터 소스·대시보드는 파일로 git에 두고 기동 때 자동 적재
   - [ ] 10-3) 업무 지표: 발급 결과별 건수, Kafka 컨슈머 랙, LLM 토큰·요청 결과, 채팅 연결 수 → 프로젝트 대시보드
   - [ ] 10-4) 알림 규칙 (오류율, 랙 증가, 앱 다운)
@@ -381,7 +393,8 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
     generator라 이름에 해시가 붙어 **값을 바꿔 apply하면 Pod가 자동으로 다시 뜬다**. 클러스터 설정의 기준은 이 YAML(.env의 COUPON_ISSUE_MODE 같은 선택 값은 안 넘어감).
   - 비밀값은 local-setup.ps1이 앱마다 Secret `{앱}`(앱 이름과 같음)로 — coupon-api: DB·JWT·OAuth 6개·INTERNAL_API_TOKEN / llm-service: MCP_SERVICE_TOKEN·LLM_API_KEY /
     mcp-server: MCP_SERVICE_TOKEN·INTERNAL_API_TOKEN / web-chat-service: WEB_CHAT_DB_*. 선택 키가 비면 경고만.
-  - probe: Spring health 그룹 /actuator/health/liveness·readiness(MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED=true), startup probe 2초×60(기동 대기 중 liveness가 죽이지 않게).
+  - probe: Spring health 그룹 liveness·readiness를 **서비스 포트의 /livez·/readyz**로(10-1부터 — 전엔 /actuator/health/liveness·readiness + 환경변수
+    MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED, 지금은 application.yml probes.enabled + add-additional-paths), startup probe 2초×60(기동 대기 중 liveness가 죽이지 않게).
     JVM 힙 = JAVA_TOOL_OPTIONS -XX:MaxRAMPercentage=75. 요청/상한: coupon-api 512Mi/1Gi, llm·web-chat 384Mi/768Mi, mcp 256Mi/512Mi. 노드 요청 합계 메모리 약 2.9GB(10GB 중 29%).
   - 보안: runAsNonRoot(10001), readOnlyRootFilesystem + /tmp emptyDir, capabilities drop ALL, allowPrivilegeEscalation false, seccomp RuntimeDefault. enableServiceLinks false.
   - **이미지를 같은 :local 태그로 다시 빌드하면 Pod는 자동으로 안 바뀐다** → `kubectl rollout restart deploy/{앱} -n coupon-rush`.
@@ -483,7 +496,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 - 콜백 URL: http://localhost:8080/login/oauth2/code/{kakao|naver|google} (각 콘솔에 등록)
 
 ### 인증 (JWT)
-- Security: 기본은 전부 인증 필요. 공개 경로는 /actuator/health, POST /api/auth/refresh, GET /api/coupons, GET /api/coupons/*,
+- Security: 기본은 전부 인증 필요. 공개 경로는 /actuator/health·/actuator/prometheus(관리 포트 9080에만 있음, 10-1)·/livez·/readyz, POST /api/auth/refresh, GET /api/coupons, GET /api/coupons/*,
   POST /api/coupons/search, GET /api/coupons/search/* (A3).
   /api/admin/**는 ROLE_ADMIN. stateless, CSRF/폼로그인 off (OAuth2 state 보관에만 세션 잠깐 사용).
 - 챗봇 /api/chatbot/** (C1)은 로그인 필요 — 기본 규칙(anyRequest().authenticated())이라 SecurityConfig에 따로 없다.

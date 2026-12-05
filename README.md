@@ -69,7 +69,19 @@ cd backend
 
 - `backend/`는 Gradle 멀티모듈 루트입니다. `:coupon-api:bootRun`은 `backend/coupon-api` 폴더에서 실행되어 `../../infra/.env`를 읽습니다. **명령은 `backend/` 폴더에서** 입력합니다.
 - 처음 기동할 때 Flyway가 스키마를 만들고, Kafka 토픽(`coupon-issue-requests`, `.DLT`)이 자동으로 생깁니다.
-- 확인: `curl.exe http://localhost:8080/actuator/health` → `{"status":"UP"}`
+- 확인: `curl.exe http://localhost:9080/actuator/health` → `{"status":"UP",...}` (관리 포트 — 아래 표)
+- 지표: `curl.exe http://localhost:9080/actuator/prometheus` → Prometheus 형식 지표 (10단계 모니터링이 읽는다)
+
+**포트 두 개 (10-1)**: 앱마다 서비스 포트와 관리 포트를 따로 엽니다. 지표·상세 상태는 관리 포트에만 있고, 게이트웨이·Kubernetes Service는 서비스 포트만 연결하므로 밖에서 닿지 않습니다.
+
+| 앱 | 서비스 포트 (요청 + Kubernetes probe `/livez`·`/readyz`) | 관리 포트 (`/actuator/health`·`/actuator/prometheus`) |
+|---|---|---|
+| coupon-api | 8080 | 9080 |
+| llm-service | 8081 | 9081 |
+| mcp-server | 8082 (127.0.0.1) | 9082 (127.0.0.1) |
+| web-chat-service | 8083 | 9083 |
+
+관리 포트 번호는 환경변수 `MANAGEMENT_SERVER_PORT`로 바꿀 수 있습니다(Spring 기본 이름이라 `.env.example`에는 없음). coupon-batch는 실행하고 끝나는 프로세스라 관리 포트가 없습니다.
 
 ### 2-1. (선택) LLM 서비스: llm-service (8081)
 
@@ -117,7 +129,7 @@ cd backend
 .\gradlew :llm-service:bootRun      # 다른 터미널에서. coupon-api 와 같은 infra/.env 를 읽음
 ```
 
-- 공개 API가 없습니다. coupon-api와 Kafka(`llm-requests` → `llm-results`)로만 통신하고, 8081은 헬스체크(`/actuator/health`)용입니다.
+- 공개 API가 없습니다. coupon-api와 Kafka(`llm-requests` → `llm-results`)로만 통신하고, 8081은 Kubernetes probe(`/livez`·`/readyz`)용입니다. 상태·지표는 관리 포트 9081(`/actuator/health`·`/actuator/prometheus`).
 
 ### 2-2. (선택) MCP 서버: mcp-server (8082)
 

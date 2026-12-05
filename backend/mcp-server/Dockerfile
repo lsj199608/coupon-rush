@@ -31,6 +31,9 @@ COPY --from=build /workspace/mcp-server/build/libs/mcp-server-*.jar app.jar
 USER app
 
 EXPOSE 8082
+# 10-1: 관리 포트 — /actuator/health(전체 상태)·/actuator/prometheus(지표). 문서용 표시일 뿐 compose 는 호스트로 열지 않는다
+EXPOSE 9082
+# 헬스체크는 관리 포트의 전체 상태(DB·Redis 등 포함)를 본다 — 10-1에서 /actuator/health 가 관리 포트로 옮겨 갔다
 HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=5 \
-    CMD curl -fs http://localhost:8082/actuator/health || exit 1
+    CMD curl -fs http://localhost:9082/actuator/health || exit 1
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

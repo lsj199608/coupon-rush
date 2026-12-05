@@ -59,6 +59,10 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            # 10-1: 관리 포트 — /actuator/health·/actuator/prometheus. Service 에는 넣지 않는다(밖·다른 Pod 로 안 나감),
+            # Prometheus 는 10-5에서 Pod 주소로 직접 읽는다
+            - name: management
+              containerPort: 9080
           # Pod 를 끌 때 Kubernetes 는 "Service 에서 빼기"와 "SIGTERM"을 동시에 한다. 빠진 사실이 퍼지기(kube-proxy 규칙 갱신) 전
           # 1~2초 사이에도 이 Pod 로 새 요청이 온다 → 그동안은 평소처럼 받고, 퍼진 뒤에 종료를 시작한다 (Kubernetes 자체 sleep — 셸 불필요)
           lifecycle:
@@ -67,16 +71,18 @@ spec:
           # 기동(Flyway·Kafka 연결 포함 15~30초)을 기다리는 동안 liveness 가 재시작시키지 않게.
           # 최대 300초: 느린 노트북 CPU(i5-8250U)에서 부하 중 rolling update 를 하면 기동이 100~120초를 넘겨
           # 120초(60회)에 걸려 재시작됐다(2026-11-27). 이 값은 "기동이 멈췄을 때 알아채는 시간"일 뿐이라 넉넉해도 손해가 적다
+          # probe 는 서비스 포트의 /livez·/readyz (10-1 전엔 /actuator/health/liveness·readiness). 관리 포트를 보면
+          # 서비스 포트(요청 스레드·연결)가 막혀도 살아 있다고 볼 수 있어서 서비스 포트에 둔다 — application.yml add-additional-paths
           startupProbe:
-            httpGet: { path: /actuator/health/liveness, port: http }
+            httpGet: { path: /livez, port: http }
             periodSeconds: 2
             failureThreshold: 150
           livenessProbe:
-            httpGet: { path: /actuator/health/liveness, port: http }
+            httpGet: { path: /livez, port: http }
             periodSeconds: 10
             failureThreshold: 3
           readinessProbe:
-            httpGet: { path: /actuator/health/readiness, port: http }
+            httpGet: { path: /readyz, port: http }
             periodSeconds: 5
             failureThreshold: 3
           resources:

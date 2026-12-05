@@ -11,6 +11,9 @@ dependencies {
 	// actuator 헬스체크용으로만 웹 서버를 띄운다 (공개 API 없음, compose 에서 포트를 열지 않음)
 	implementation 'org.springframework.boot:spring-boot-starter-web'
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	// 10-1: actuator 가 모은 지표(micrometer)를 Prometheus 텍스트 형식으로 /actuator/prometheus 에 내놓는다.
+	//   버전은 Boot BOM 이 정한다. 관리 포트(application.yml management.server.port)에서만 열린다
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 	implementation 'org.springframework.kafka:spring-kafka'
 	implementation 'org.springframework.boot:spring-boot-starter-data-redis'
 

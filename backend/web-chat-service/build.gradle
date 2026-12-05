@@ -15,6 +15,9 @@ dependencies {
 	// spring-websocket + spring-messaging(STOMP, 단순 브로커) + 내장 Tomcat
 	implementation 'org.springframework.boot:spring-boot-starter-websocket'
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	// 10-1: actuator 가 모은 지표(micrometer)를 Prometheus 텍스트 형식으로 /actuator/prometheus 에 내놓는다.
+	//   버전은 Boot BOM 이 정한다. 관리 포트(application.yml management.server.port)에서만 열린다
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 	// 연결 티켓 확인 (GETDEL). D3 에서 서버 간 전달(pub/sub)에도 쓴다
 	implementation 'org.springframework.boot:spring-boot-starter-data-redis'
 	// 대화 저장 (D6): 테이블 하나에 묶음 INSERT·커서 조회뿐이라 JPA 없이 JDBC. 스키마는 자기 Flyway 로

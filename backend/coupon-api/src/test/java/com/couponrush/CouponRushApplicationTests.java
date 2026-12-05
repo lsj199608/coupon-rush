@@ -62,9 +62,11 @@ class CouponRushApplicationTests {
         }
     }
 
+    // 10-1부터 /actuator/health 는 관리 포트(9080)로 옮겨 갔다 — MockMvc 에는 실제 포트가 없어 관리 포트를 볼 수 없으므로
+    // 서비스 포트에 남은 probe 경로(/readyz)로 확인한다. 관리 포트 쪽은 global/ManagementPortTest
     @Test
     void 헬스체크는_인증없이_열려있고_UP_이다() throws Exception {
-        mockMvc.perform(get("/actuator/health"))
+        mockMvc.perform(get("/readyz"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
     }

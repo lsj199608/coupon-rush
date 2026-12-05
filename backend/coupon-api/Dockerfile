@@ -35,7 +35,10 @@ COPY --from=build /workspace/coupon-api/build/libs/coupon-api-*.jar app.jar
 USER app
 
 EXPOSE 8080
+# 10-1: 관리 포트 — /actuator/health(전체 상태)·/actuator/prometheus(지표). 문서용 표시일 뿐 compose 는 호스트로 열지 않는다
+EXPOSE 9080
 # Docker/compose 용. Kubernetes 는 이 값을 쓰지 않고 매니페스트의 readiness/liveness 로 확인한다 (8-3)
+# 헬스체크는 관리 포트의 전체 상태(DB·Redis 등 포함)를 본다 — 10-1에서 /actuator/health 가 관리 포트로 옮겨 갔다
 HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=5 \
-    CMD curl -fs http://localhost:8080/actuator/health || exit 1
+    CMD curl -fs http://localhost:9080/actuator/health || exit 1
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
