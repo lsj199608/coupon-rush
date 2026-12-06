@@ -227,6 +227,9 @@ docker compose --profile monitoring up -d     # 끄기: docker compose --profile
 
 - 준비: `infra/.env`에 `GRAFANA_ADMIN_PASSWORD` ([환경변수](#환경변수) 표). 비어 있으면 Grafana 컨테이너가 뜨지 않습니다.
 - **Grafana** http://localhost:3000 — 아이디 `admin`, 비밀번호는 위 값. 로그인하면 "Coupon Rush — 서비스 개요" 대시보드가 바로 열립니다(앱 UP/DOWN·요청 수·5xx·p95·힙·GC·DB 커넥션·Kafka lag). 패널 제목 옆 ⓘ에 설명이 있습니다.
+  같은 폴더의 **"Coupon Rush — 업무 지표"**(10-3)는 앱 코드가 직접 세는 숫자입니다 — 발급 판정 결과(통과·소진·이미 받음…), Kafka 발행 실패,
+  초당 접수 vs DB 반영, 접수 → DB 반영 시간(p50/p95/p99), 최종 결과(COMPLETED / FAILED 사유별), 컨슈머 재시도·DLT.
+  지표 이름은 `coupon_issue_*`(Prometheus Query 에 `coupon_issue` 를 치면 자동완성). 회원·쿠폰 ID 는 지표에 넣지 않습니다 — 이벤트별 숫자는 9단계 결과 통계 화면.
 - **Prometheus** http://localhost:9090 → Status → Targets 에서 앱마다 수집 성공(UP)/실패를 봅니다.
 - 두 화면 모두 이 PC(127.0.0.1)에서만 열립니다.
 - **mcp-server는 평소 DOWN이 정상**입니다(관리 포트가 127.0.0.1에만 열려 컨테이너에서 닿지 않음). 지표를 보려면 `.\gradlew :mcp-server:bootRun --args="--management.server.address=0.0.0.0"`.

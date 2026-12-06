@@ -36,15 +36,18 @@ public class RedisCouponIssuer implements CouponIssuer {
     private final CouponIssueSupport support;
     private final TransactionTemplate transactionTemplate;
     private final RedisIssueRejections rejections;
+    private final CouponIssueMetrics metrics;
     private final Clock clock;
 
     public RedisCouponIssuer(RedisCouponStock stock, CouponRepository couponRepository, CouponIssueSupport support,
-                             PlatformTransactionManager transactionManager, RedisIssueRejections rejections, Clock clock) {
+                             PlatformTransactionManager transactionManager, RedisIssueRejections rejections,
+                             CouponIssueMetrics metrics, Clock clock) {
         this.stock = stock;
         this.couponRepository = couponRepository;
         this.support = support;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.rejections = rejections;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
@@ -58,6 +61,7 @@ public class RedisCouponIssuer implements CouponIssuer {
         Instant now = clock.instant();
 
         RedisIssueResult result = stock.tryIssue(couponId, userId, now);
+        metrics.decided(result);   // 10-3a: 판정 결과별 건수 (발급 경로에서 하는 일은 메모리 숫자 +1 뿐)
         if (result != RedisIssueResult.SUCCESS) {
             throw rejections.toException(result, couponId, now);
         }

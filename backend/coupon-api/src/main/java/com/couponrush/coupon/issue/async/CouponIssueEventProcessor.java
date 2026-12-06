@@ -17,6 +17,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 
 /**
  * [비동기 발급 — 처리 경로] 발급 이벤트 하나를 DB 에 반영한다.
@@ -104,6 +105,9 @@ public class CouponIssueEventProcessor {
             return;
         }
 
+        // 10-3a: 커밋이 끝난 뒤에 센다 (롤백된 시도·재시도는 세지 않음 → 요청 1건 = COMPLETED 1건).
+        // 걸린 시간 = 지금 - Redis 판정 시각 (Kafka 대기 + 재시도 + DB 저장 전부 포함 — 사용자가 "내 쿠폰"에서 보기까지의 시간)
+        metrics.completed(Duration.between(event.requestedAt(), clock.instant()));
         deletePending(event);
     }
 
@@ -133,6 +137,7 @@ public class CouponIssueEventProcessor {
     private void fail(CouponIssueRequestedEvent event, String reason, boolean removeUser) {
         issueRequestRepository.save(IssueRequest.failed(event.requestId(), event.eventId(), event.userId(),
                 reason, event.requestedAt(), clock.instant()));   // ① 결과를 먼저 확정
+        metrics.failed(reason);   // 10-3a: 저장이 성공한 뒤에 센다 (저장 실패 → 예외 → 재처리 때 한 번만 세짐)
         log.warn("발급 요청 실패 처리: requestId={}, reason={}", event.requestId(), reason);
         try {
             // ② 그다음 Redis 보상 — requestId 로 멱등: 발행 실패 보상 / 컨슈머 실패 / DLT 가 겹쳐도 재고는 한 번만 복구
@@ -149,6 +154,7 @@ public class CouponIssueEventProcessor {
     private void recordCancelled(CouponIssueRequestedEvent event) {
         issueRequestRepository.save(IssueRequest.failed(event.requestId(), event.eventId(), event.userId(),
                 PUBLISH_CANCELLED, event.requestedAt(), clock.instant()));
+        metrics.failed(PUBLISH_CANCELLED);   // 10-3a
         log.warn("발행 실패로 이미 취소(복구)된 요청 — 발급하지 않음: requestId={}", event.requestId());
         deletePending(event);
     }

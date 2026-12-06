@@ -1,0 +1,148 @@
+{
+  "uid": "coupon-rush-business",
+  "title": "Coupon Rush — 업무 지표",
+  "description": "10-3 업무 지표: 앱 코드가 직접 세는 숫자(발급 결과 등). 서버 상태(요청 수·메모리)는 '서비스 개요' 대시보드. 이 파일이 기준 — 화면에서 고친 내용은 Export 해서 이 파일에 옮긴다.",
+  "tags": ["coupon-rush", "business"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "time": { "from": "now-30m", "to": "now" },
+  "templating": { "list": [] },
+  "annotations": { "list": [] },
+  "panels": [
+    {
+      "id": 100, "type": "row", "title": "발급 — 요청 경로 (Redis 판정, 응답 202/409/400)", "collapsed": false,
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 1 }
+    },
+    {
+      "id": 1, "type": "bargauge", "title": "판정 결과 (화면 위 시간 범위 동안)",
+      "description": "[발급 받기]를 누른 요청이 Redis Lua 판정에서 어떻게 갈렸나. success = 통과(재고 차감, 202 로 접수), sold_out = 소진(409), duplicate = 이미 받음(409), not_in_period = 기간 아님(400), not_ready = 재고 미적재(503, 0 이 아니면 stock/sync 필요). 동기·비동기 모드 모두 센다. 기동 때 모든 값이 0 으로 만들어져 있어 처음 일어난 결과도 빠짐없이 센다.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 1, "w": 8, "h": 9 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (result) (increase(coupon_issue_decisions_total{application=\"coupon-api\"}[$__range]))", "legendFormat": "{{result}}", "instant": true }
+      ],
+      "options": { "orientation": "horizontal", "displayMode": "basic", "showUnfilled": true, "valueMode": "text", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "fixed", "fixedColor": "text" } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "success" }, "properties": [ { "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } } ] },
+          { "matcher": { "id": "byName", "options": "not_ready" }, "properties": [ { "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } } ] }
+        ]
+      }
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "초당 판정 결과",
+      "description": "오픈 순간 요청이 몰리는 모양과, 언제 소진(sold_out)으로 바뀌는지를 본다. 최근 1분 평균이라 짧은 폭주는 완만하게 보인다.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 8, "y": 1, "w": 10, "h": 9 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (result) (rate(coupon_issue_decisions_total{application=\"coupon-api\"}[1m]))", "legendFormat": "{{result}}" }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "min": 0, "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "stacking": { "mode": "normal" } } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "success" }, "properties": [ { "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } } ] }
+        ]
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi", "sort": "desc" } }
+    },
+    {
+      "id": 3, "type": "stat", "title": "Kafka 발행 실패 (취소·503)",
+      "description": "판정은 통과했는데 Kafka 에 넣지 못해(브로커 장애·5초 타임아웃) 재고를 되돌리고 503 을 준 요청 수. 평소 0 — 0 이 아니면 Kafka 브로커를 확인한다(10-4 알림 후보).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 18, "y": 1, "w": 6, "h": 9 },
+      "targets": [
+        { "refId": "A", "expr": "sum(increase(coupon_issue_publish_failures_total{application=\"coupon-api\"}[$__range]))", "instant": true }
+      ],
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "decimals": 0, "noValue": "-",
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } },
+        "overrides": []
+      }
+    },
+    {
+      "id": 101, "type": "row", "title": "발급 — 처리 경로 (Kafka 컨슈머 → DB, 최종 결과)", "collapsed": false,
+      "gridPos": { "x": 0, "y": 10, "w": 24, "h": 1 }
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "초당 접수 vs 초당 DB 반영",
+      "description": "접수 = 판정 통과 - 발행 실패 (Kafka 에 들어간 요청), 반영 = 컨슈머가 결과(COMPLETED·FAILED)를 DB 에 확정한 요청. 접수선이 반영선보다 오래 위에 있으면 컨슈머가 밀리고 있다(사용자는 202 를 받고 결과를 기다리는 중). 5단계 측정: 이벤트 하나는 파티션 하나라 초당 약 50건이 상한.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 11, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "sum(rate(coupon_issue_decisions_total{application=\"coupon-api\", result=\"success\"}[1m])) - sum(rate(coupon_issue_publish_failures_total{application=\"coupon-api\"}[1m]))", "legendFormat": "접수 (Kafka 에 들어감)" },
+        { "refId": "B", "expr": "sum(rate(coupon_issue_results_total{application=\"coupon-api\"}[1m]))", "legendFormat": "DB 반영 (최종 결과)" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0, "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 0 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "접수 → DB 반영까지 걸린 시간",
+      "description": "Redis 판정 시각부터 컨슈머가 COMPLETED 를 저장할 때까지 (Kafka 대기 + 재시도 + DB 저장). 사용자가 '내 쿠폰'에서 쿠폰을 보기까지의 시간이다. 화면 폴링은 30초까지 기다리므로 p99 가 30초에 가까워지면 '처리 중' 안내가 늘어난다. 히스토그램 버킷으로 계산한 근삿값.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 11, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.5, sum by (le) (rate(coupon_issue_completion_seconds_bucket{application=\"coupon-api\"}[1m])))", "legendFormat": "p50" },
+        { "refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(coupon_issue_completion_seconds_bucket{application=\"coupon-api\"}[1m])))", "legendFormat": "p95" },
+        { "refId": "C", "expr": "histogram_quantile(0.99, sum by (le) (rate(coupon_issue_completion_seconds_bucket{application=\"coupon-api\"}[1m])))", "legendFormat": "p99" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0, "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "spanNulls": false } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 6, "type": "table", "title": "최종 결과 (화면 위 시간 범위 동안)",
+      "description": "202 로 접수된 요청이 결국 어떻게 끝났나. COMPLETED = 발급 완료. FAILED 사유: PUBLISH_CANCELLED(발행 실패로 이미 취소된 요청이 뒤늦게 도착 — 발급 안 함), COUPON_ALREADY_ISSUED(다른 요청으로 이미 받음), DATA_INTEGRITY_VIOLATION(예: 탈퇴 회원), STOCK_MISMATCH(Redis·DB 재고 불일치 — 대조 점검 필요), RETRY_EXHAUSTED(DB 장애로 재시도 소진 → DLT). FAILED 는 모두 Redis 재고를 되돌린다. 중복 메시지는 여기 세지 않는다(요청 1건 = 결과 1건).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 19, "w": 12, "h": 9 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (status, reason) (increase(coupon_issue_results_total{application=\"coupon-api\"}[$__range]))", "format": "table", "instant": true }
+      ],
+      "transformations": [
+        { "id": "organize", "options": {
+            "excludeByName": { "Time": true },
+            "indexByName": { "status": 0, "reason": 1, "Value": 2 },
+            "renameByName": { "status": "결과", "reason": "사유", "Value": "건수" }
+        } }
+      ],
+      "options": { "showHeader": true, "sortBy": [ { "displayName": "건수", "desc": true } ] },
+      "fieldConfig": {
+        "defaults": { "decimals": 0, "custom": { "align": "auto" } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "결과" }, "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } },
+              { "id": "mappings", "value": [
+                  { "type": "value", "options": { "COMPLETED": { "color": "green", "text": "COMPLETED (발급)" }, "FAILED": { "color": "red", "text": "FAILED (실패)" } } }
+              ] }
+          ] },
+          { "matcher": { "id": "byName", "options": "사유" }, "properties": [
+              { "id": "mappings", "value": [ { "type": "value", "options": { "NONE": { "text": "-" } } } ] }
+          ] },
+          { "matcher": { "id": "byName", "options": "건수" }, "properties": [ { "id": "custom.width", "value": 100 } ] }
+        ]
+      }
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "컨슈머 신뢰성 (초당)",
+      "description": "처리 실패 시도 = DB 저장이 예외로 실패한 횟수(재시도마다 1, 지수 백오프 0.5s→1s→2s). DLT 발행 = 재시도를 다 써서 DLT 로 보낸 메시지 — 0 이 아니면 사람이 봐야 한다(10-4 알림 후보). 중복 건너뜀 = 이미 결과가 있는 메시지(재전송·리밸런싱, 정상). 평소에는 모두 0 근처.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 19, "w": 12, "h": 9 },
+      "targets": [
+        { "refId": "A", "expr": "sum(rate(coupon_issue_consumer_failed_deliveries_total{application=\"coupon-api\"}[1m]))", "legendFormat": "처리 실패 시도" },
+        { "refId": "B", "expr": "sum(rate(coupon_issue_consumer_dlt_published_total{application=\"coupon-api\"}[1m]))", "legendFormat": "DLT 발행" },
+        { "refId": "C", "expr": "sum(rate(coupon_issue_consumer_duplicates_skipped_total{application=\"coupon-api\"}[1m]))", "legendFormat": "중복 건너뜀" }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "min": 0, "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 0 } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "DLT 발행" }, "properties": [ { "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } } ] }
+        ]
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    }
+  ]
+}

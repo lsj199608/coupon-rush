@@ -1,5 +1,6 @@
 package com.couponrush.coupon.issue.async;
 
+import com.couponrush.coupon.issue.CouponIssueMetrics;
 import com.couponrush.coupon.issue.RedisIssueRejections;
 import com.couponrush.coupon.request.PendingIssueRequestStore;
 import com.couponrush.coupon.stock.RedisCouponStock;
@@ -38,13 +39,15 @@ public class AsyncCouponIssueRequester {
     private final PendingIssueRequestStore pendingStore;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
+    private final CouponIssueMetrics metrics;
     private final Clock clock;
 
     public AsyncCouponIssueRequester(RedisCouponStock stock, RedisIssueRejections rejections,
                                      PendingIssueRequestStore pendingStore, KafkaTemplate<String, String> kafkaTemplate,
-                                     ObjectMapper objectMapper, Clock clock) {
+                                     ObjectMapper objectMapper, CouponIssueMetrics metrics, Clock clock) {
         this.stock = stock;
         this.rejections = rejections;
+        this.metrics = metrics;
         this.pendingStore = pendingStore;
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
@@ -56,6 +59,7 @@ public class AsyncCouponIssueRequester {
         Instant now = clock.instant();
 
         RedisIssueResult result = stock.tryIssue(couponId, userId, now);
+        metrics.decided(result);   // 10-3a: 판정 결과별 건수 (거절도 SUCCESS 도 센다)
         if (result != RedisIssueResult.SUCCESS) {
             throw rejections.toException(result, couponId, now);   // 소진·중복·기간 외: Kafka 에 아무것도 안 보낸다
         }
@@ -84,6 +88,7 @@ public class AsyncCouponIssueRequester {
      * 단, 컨슈머가 이 보상보다 "먼저" 처리해 버리면 막지 못한다 (docs/concurrency-notes.md 6장 한계).
      */
     private BusinessException publishFailed(CouponIssueRequestedEvent event, Exception cause) {
+        metrics.publishFailed();   // 10-3a: 판정은 통과했는데 Kafka 에 못 넣어 취소된 수 (0 이 아니면 브로커 확인)
         log.warn("발급 이벤트 발행 실패 — 요청 취소, Redis 되돌림: requestId={}, couponId={}, userId={}",
                 event.requestId(), event.eventId(), event.userId(), cause);
         try {

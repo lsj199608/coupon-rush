@@ -1,5 +1,6 @@
 package com.couponrush.coupon.issue.async;
 
+import com.couponrush.coupon.issue.CouponIssueMetrics;
 import com.couponrush.coupon.issue.RedisIssueRejections;
 import com.couponrush.coupon.request.PendingIssueRequestStore;
 import com.couponrush.coupon.stock.RedisCouponStock;
@@ -8,6 +9,7 @@ import com.couponrush.global.error.BusinessException;
 import com.couponrush.global.error.ErrorCode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
@@ -37,8 +39,11 @@ class AsyncCouponIssueRequesterTest {
     private final PendingIssueRequestStore pendingStore = mock(PendingIssueRequestStore.class);
     @SuppressWarnings("unchecked")
     private final KafkaTemplate<String, String> kafkaTemplate = mock(KafkaTemplate.class);
+    // 10-3a: 지표는 실제 Micrometer 를 메모리 registry 로 — 카운터 값을 그대로 읽어 검증한다
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final AsyncCouponIssueRequester requester = new AsyncCouponIssueRequester(stock, rejections, pendingStore,
-            kafkaTemplate, new ObjectMapper().registerModule(new JavaTimeModule()), Clock.fixed(NOW, ZoneOffset.UTC));
+            kafkaTemplate, new ObjectMapper().registerModule(new JavaTimeModule()), new CouponIssueMetrics(registry),
+            Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
     void 성공하면_쿠폰_ID_를_키로_발행하고_requestId_를_돌려준다() {
@@ -66,6 +71,9 @@ class AsyncCouponIssueRequesterTest {
 
         verify(stock).restore(eq(1L), eq(10L), eq(true), anyString());   // 재고 복구 + Set 에서 제거 (requestId 로 멱등)
         verify(pendingStore).delete(anyString());   // PENDING 도 지운다
+        // 10-3a: 판정은 SUCCESS 로 세고, 발행 실패도 따로 센다 (판정 통과 수 - 발행 실패 = 실제로 접수된 수)
+        assertThat(decisions("success")).isEqualTo(1);
+        assertThat(registry.get("coupon.issue.publish.failures").counter().count()).isEqualTo(1);
     }
 
     @Test
@@ -88,5 +96,21 @@ class AsyncCouponIssueRequesterTest {
 
         verify(kafkaTemplate, never()).send(anyString(), anyString(), anyString());
         verify(pendingStore, never()).save(anyString(), any(), any(), any());
+        // 10-3a: 거절도 결과별로 센다, 발행 실패는 아님
+        assertThat(decisions("sold_out")).isEqualTo(1);
+        assertThat(decisions("success")).isZero();
+        assertThat(registry.get("coupon.issue.publish.failures").counter().count()).isZero();
+    }
+
+    @Test
+    void 판정_결과_카운터는_한_번도_안_일어난_결과도_0_으로_미리_있다() {
+        // 미리 만들어 두는 이유: 그래프에 0 이 보이고, increase() 가 "처음 나온 값의 첫 1건"을 놓치지 않게
+        for (RedisIssueResult result : RedisIssueResult.values()) {
+            assertThat(decisions(result.name().toLowerCase())).as(result.name()).isZero();
+        }
+    }
+
+    private double decisions(String result) {
+        return registry.get("coupon.issue.decisions").tag("result", result).counter().count();
     }
 }

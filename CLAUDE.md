@@ -335,7 +335,17 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         "URL·상태 코드별 요청 수" 표 패널(increase[$__range], instant): **처음 나타난 라벨 조합의 첫 요청은 increase가 세지 않는다**(이전 값 없음 — 관리자 생성 1번이 0건).
         `http://localhost`(포트 80)는 **클러스터 게이트웨이**라 수집 대상이 아니다 — bootRun 앱을 보려면 프론트 http://localhost:5173. 클러스터 수집은 10-5.
         Grafana 취약점은 A(공식 이미지 그대로, 127.0.0.1에만)로 결정 2026-12-06 — Go 쪽(Critical 3)은 Grafana 새 빌드, Alpine 쪽(zlib 등)은 apk upgrade로 고칠 수 있음 실제 확인: 앱 3개 bootRun + 요청 → 모든 패널 쿼리에 값, Grafana API로 데이터 소스 OK·패널 9개·익명 401
-  - [ ] 10-3) 업무 지표: 발급 결과별 건수, Kafka 컨슈머 랙, LLM 토큰·요청 결과, 채팅 연결 수 → 프로젝트 대시보드
+  - [ ] 10-3) 업무 지표 — 2026-12-06 결정: 묶음 셋으로 나눠 한 번에 하나(a 발급 → b LLM·검색 → c 채팅), 새 대시보드 "업무 지표"(coupon-rush-business.json)
+    - [x] 10-3a) 발급 (coupon-api, 2026-12-06) — 실제 확인: bootRun + 5173에서 발급 1번·같은 이벤트 다시 1번 → success 1·duplicate 1·COMPLETED 1·반영 시간 1건(0.16초), Prometheus 저장값 일치. 확인 중 메모리 부족 → Kubernetes를 끄고 확인(클러스터 + compose + bootRun 동시는 이 PC에 무거움)
+          coupon/issue/CouponIssueMetrics(요청 경로): coupon_issue_decisions_total{result=Lua 판정 5종 소문자}(동기·비동기 모두), coupon_issue_publish_failures_total.
+          async/CouponIssueConsumerMetrics(처리 경로, AtomicLong → Micrometer, 읽는 메서드는 그대로): coupon_issue_results_total{status, reason}(DB 확정 후 1건씩 —
+          중복 메시지는 안 셈), coupon_issue_completion_seconds(히스토그램, 지금 - Redis 판정 시각), coupon_issue_consumer_{failed_deliveries, dlt_published, duplicates_skipped}_total.
+          **태그는 정해진 값만**(결과·사유) — 쿠폰·회원 ID 금지(값마다 시계열, 이벤트별은 9단계 통계). **카운터는 기동 때 모든 값으로 미리 만든다** → 0 이 보이고 increase() 첫 1건 누락이 없다.
+          발급 경로 추가 비용 = 메모리 숫자 +1. 테스트: CouponIssueMetricsTest(5, 실제 Kafka·Redis·DB — 값은 테스트 전후 차이로, 같은 registry 공유),
+          AsyncCouponIssueRequesterTest(SimpleMeterRegistry), ManagementPortTest(Prometheus 이름).
+          테스트 메모: 같은 컨텍스트 registry 를 공유해 Timer.max 는 다른 테스트 값이 남는다(AsyncCouponIssueFlowTest 가 90분 전 시각 메시지 → 5,400초) — max 로 검증하지 말 것
+    - [ ] 10-3b) LLM·검색: 요청 결과·토큰·오늘 사용 토큰/예산 게이지·검색 방식(AI/키워드 대체 사유)·접수 거절
+    - [ ] 10-3c) 채팅: 현재 연결 수·메시지·거절·저장 성공/실패/버림
   - [ ] 10-4) 알림 규칙 (오류율, 랙 증가, 앱 다운)
   - [ ] 10-5) (나중) 로컬 Kubernetes → AWS에 올리기
   - 미정: 처음부터 로컬 Kubernetes에서 할지 (제안은 compose 먼저)

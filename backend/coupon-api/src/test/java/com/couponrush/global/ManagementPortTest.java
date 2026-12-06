@@ -78,6 +78,19 @@ class ManagementPortTest {
     }
 
     @Test
+    void 발급_업무_지표가_Prometheus_이름으로_나온다() throws Exception {
+        // 10-3a: 기동 때 미리 만들어 둔 카운터라 발급을 한 번도 안 해도 0 으로 나온다. 대시보드 쿼리가 이 이름을 쓴다
+        String metrics = get(managementPort, "/actuator/prometheus").body();
+
+        assertThat(metrics)
+                .containsPattern("coupon_issue_decisions_total\\{[^}]*result=\"sold_out\"")
+                .contains("coupon_issue_publish_failures_total")
+                .containsPattern("coupon_issue_results_total\\{[^}]*reason=\"RETRY_EXHAUSTED\"[^}]*status=\"FAILED\"")
+                .contains("coupon_issue_completion_seconds_bucket")      // 히스토그램 → p95
+                .contains("coupon_issue_consumer_dlt_published_total");
+    }
+
+    @Test
     void 관리_포트의_health_는_DB_Redis_를_포함한_전체_상태다() throws Exception {
         HttpResponse<String> response = get(managementPort, "/actuator/health");
 
