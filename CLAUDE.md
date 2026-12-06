@@ -307,7 +307,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         집계 전 aggregated=false, 없으면 404) + 화면 /admin/events/:id/stats(요약 타일·시간대별 발급 막대 SVG·표로 보기·실패 사유 표), 끝난 이벤트 상세에 관리자 링크.
         테스트: CouponStatsApiTest(4), AdminStatsPage.test.tsx(7), utils/stats.test.ts(13).
   - [x] E6 브라우저 수동 확인 2026-12-04 (docs/manual-check.md N1~N5): compose DB 이벤트 9·10·11 — 요약·그래프 툴팁·Tab·표로 보기·실패 사유·관리자 링크·모바일 폭
-- [ ] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가). 제안 순서(한 번에 하나):
+- [ ] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가) ← 10-1~10-4 완료(compose), 남은 것 10-5. 제안 순서(한 번에 하나):
   - [x] 10-1) 앱 4개 지표 내보내기 (2026-12-05): micrometer-registry-prometheus(runtimeOnly) + /actuator/prometheus 를 **관리 포트**에만 —
         서비스 포트 + 1000(coupon-api 9080, llm-service 9081, mcp-server 9082, web-chat-service 9083). 게이트웨이·Service는 서비스 포트만 연결 →
         경로 규칙과 무관하게 밖에서 안 닿음. exposure = health, prometheus만(env·heapdump 등 안 열림), 공통 태그 application={앱 이름}.
@@ -383,8 +383,19 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         다시 켜면 37초 뒤 양쪽에서 해제. 메모: 로컬은 bootRun 안 한 앱이 늘 AppDown 으로 뜬다(정상). 클러스터(10-5)에서는 mcp-server 제외를 풀 것
         업무 알림 재현: llm-service 를 끈 채 자연어 검색 4번(POST /api/coupons/search, 공개) → 15초 뒤 TIMEOUT 4 → 58초 뒤 LlmTimeoutsFrequent firing.
         건수 요약은 {{ printf `%.0f` $value }} — increase() 가 구간 끝을 추정해 "4.035건"처럼 나와서. 템플릿 안 따옴표는 백틱(YAML 큰따옴표와 충돌)
-  - [ ] 10-5) (나중) 로컬 Kubernetes → AWS에 올리기
-  - 미정: 처음부터 로컬 Kubernetes에서 할지 (제안은 compose 먼저)
+  - [ ] 10-5) 클러스터에 모니터링 올리기 ← **다음 작업** (2026-12-06 설명까지 함, 시작 안 함). compose 의 Prometheus·Grafana·Alertmanager 를 Kubernetes 안으로.
+        **아직 안 정한 것 (다음 세션에서 사용자에게 먼저 물을 것)** — 제안:
+        ① 설치 방식: A. 직접 YAML + Kustomize(추천 — Pod 자동 찾기·RBAC 를 직접 봄, 합계 약 0.5GB) / B. kube-prometheus-stack Helm(실무 흔함, Operator·기본 알림 수십 개, 1~1.5GB — 이 PC 엔 빠듯)
+        ② kube-state-metrics 추가(추천 — Pod 재시작 반복·Deployment 가용 Pod 부족 알림, 약 50MB)
+        ③ 범위: 10-5a 로컬 Kubernetes 먼저 → 10-5b AWS 는 따로(ECR push·eksctl 은 요금 — 실행 전 확인)
+        계획(A 기준): 네임스페이스 monitoring + Prometheus(PVC, Pod 목록 읽는 RBAC, kubernetes_sd pod — 컨테이너 포트 이름 management 인 Pod 만) + Grafana + Alertmanager,
+        설정 파일은 infra/monitoring/ 원본을 local-setup.ps1 이 ConfigMap 으로(Kustomize 는 폴더 밖 파일을 못 읽음, postgres-init 과 같은 방식), Grafana 비밀번호 Secret,
+        밖(게이트웨이)에 안 열고 kubectl port-forward 로만. NetworkPolicy 에 Prometheus → 관리 포트 허용(EKS 는 정책을 지켜서 mcp-server 9082 가 막힘).
+        AppDown 의 mcp-server 제외를 규칙에서 빼고 compose 수집 설정 쪽 표시(예: 라벨)로 옮김(클러스터에선 mcp-server 관리 포트에 닿음).
+        **앱 이미지 4개 재빌드 + rollout 필요** — 클러스터 이미지엔 10-1(관리 포트·/livez probe)·10-3(업무 지표)이 아직 없다.
+        확인: Targets 에 Pod 6개(coupon-api 2·web-chat 2·llm 1·mcp 1) UP, 대시보드가 2대 합으로, Pod 삭제 → 알림.
+        ⚠ 이 PC(15.5GB)는 클러스터를 켜는 동안 **compose 스택을 내린다**(클러스터 + compose + bootRun 동시는 메모리 부족 — 2026-12-06 bootRun 이 두 번 강제 종료됨).
+  - 2026-12-06 결정: compose 먼저(10-1~10-4 완료) → 클러스터는 10-5
 - [ ] 11. 관리형으로 옮기기 (마지막) — 배포·배치·모니터링이 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
         도메인 구입(싼 TLD 첫해 $1~3, .com 연 $10~15) + Route 53 호스팅 영역(월 $0.50) → ACM 인증서(DNS CNAME 확인) → AWS Load Balancer Controller + ALB(TLS 종료)
@@ -412,6 +423,8 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 - 이미지: pgvector/pgvector:pg17, redis:8.12-alpine(2026-11-26 7.4 → 8.12, 보안 검사), apache/kafka:3.9.1 (KRaft 단일 노드)
 - Kafka 리스너 2개: PLAINTEXT://localhost:9092(호스트에서 실행하는 앱·도구용, 기존) + INTERNAL://kafka:29092(compose 네트워크 안 컨테이너용).
   컨테이너가 localhost:9092로 붙으면 자기 자신을 가리킨다. 호스트에는 29092를 열지 않는다.
+- compose Kafka 힙 KAFKA_HEAP_OPTS -Xms256m -Xmx512m (2026-12-06, 클러스터와 같게 — 이미지 기본 1GB 라 컨테이너가 1.04GB → 0.40GB). 이 PC(15.5GB)는 메모리가 빠듯해
+  `%USERPROFILE%.wslconfig` 에 [experimental] autoMemoryReclaim=gradual(Docker VM 이 쥔 리눅스 캐시를 Windows 에 돌려줌, 원본 .wslconfig.bak-20261206)도 넣었다 — PC 설정이라 git 에 없음.
 - Kafka 데이터 위치는 KAFKA_LOG_DIRS=/var/lib/kafka/data (볼륨). 이미지 기본값 /tmp/kraft-combined-logs라서 7단계 전까지는 볼륨이 쓰이지 않아
   컨테이너를 다시 만들면 토픽·오프셋이 사라졌다 (재시작은 괜찮았음). 토픽은 각 앱이 기동 시 NewTopic으로 다시 만든다.
 - llm-service 컨테이너(`docker compose --profile llm up -d --build`): 빌드 컨텍스트 backend/, Dockerfile은 llm-service/Dockerfile,
