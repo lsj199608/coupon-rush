@@ -52,12 +52,16 @@ public interface LlmRequestRepository extends JpaRepository<LlmRequest, UUID> {
             """, nativeQuery = true)
     int timeoutIfExpired(@Param("requestId") UUID requestId, @Param("now") Instant now);
 
-    /** 마감 지난 PENDING 전부 TIMEOUT (스케줄러). 부분 인덱스 idx_llm_requests_pending_deadline 사용 */
+    /**
+     * 기능(type) 하나의 마감 지난 PENDING 을 TIMEOUT (스케줄러). 부분 인덱스 idx_llm_requests_pending_deadline 사용.
+     * 10-3b: 지표에 기능별 건수가 필요해서 스케줄러가 기능마다 부른다 (UPDATE 결과는 건수뿐이라 한 번에 하면 어느 기능인지 모른다).
+     * 30초마다 기능 수(3)만큼 — PENDING 은 몇 건뿐이라 부담 없음
+     */
     @Transactional
     @Modifying
     @Query(value = """
             UPDATE llm_requests SET status = 'FAILED', failure_reason = 'TIMEOUT', completed_at = :now
-             WHERE status = 'PENDING' AND deadline_at <= :now
+             WHERE status = 'PENDING' AND deadline_at <= :now AND type = :type
             """, nativeQuery = true)
-    int timeoutAllExpired(@Param("now") Instant now);
+    int timeoutAllExpiredOfType(@Param("now") Instant now, @Param("type") String type);
 }

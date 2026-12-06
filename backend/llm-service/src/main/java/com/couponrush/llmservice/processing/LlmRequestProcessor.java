@@ -60,11 +60,12 @@ public class LlmRequestProcessor {
     private final UsageLedger usage;
     private final ObjectMapper objectMapper;
     private final LlmServiceProperties properties;
+    private final LlmMetrics metrics;
     private final Clock clock;
 
     public LlmRequestProcessor(LlmClient client, ChatbotResponder chatbotResponder, ProcessedRequestStore store,
                                ResponseCache cache, UsageLedger usage,
-                               ObjectMapper objectMapper, LlmServiceProperties properties, Clock clock) {
+                               ObjectMapper objectMapper, LlmServiceProperties properties, LlmMetrics metrics, Clock clock) {
         this.client = client;
         this.chatbotResponder = chatbotResponder;
         this.store = store;
@@ -72,10 +73,36 @@ public class LlmRequestProcessor {
         this.usage = usage;
         this.objectMapper = objectMapper;
         this.properties = properties;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
+    /**
+     * 처리 + 10-3b 지표: 어느 길로 끝나든 요청 하나에 처리 결과 1건을 센다 (아래 processOnce 의 return 이 여러 곳이라 바깥에서 한 번에).
+     * 예외로 끝나면(Redis 장애 등 → Kafka 재시도) 세지 않는다 — 재시도가 결국 처리하면 그때 1건이 된다.
+     */
     public Processed process(LlmRequestMessage request) {
+        Processed processed = processOnce(request);
+        metrics.processed(request.type(), metricOutcome(processed),
+                processed.result().map(LlmResultMessage::failureReason).orElse(null));
+        return processed;
+    }
+
+    /** 처리기 결과 → 지표 결과. GENERATED 는 LLM 결과가 완료인지 실패인지로 나눈다 */
+    private static LlmMetrics.Outcome metricOutcome(Processed processed) {
+        return switch (processed.outcome()) {
+            case GENERATED -> processed.result().map(LlmResultMessage::status).orElse(LlmResultStatus.FAILED) == LlmResultStatus.COMPLETED
+                    ? LlmMetrics.Outcome.COMPLETED : LlmMetrics.Outcome.FAILED;
+            case CACHED -> LlmMetrics.Outcome.CACHED;
+            case BUDGET_REJECTED -> LlmMetrics.Outcome.BUDGET_REJECTED;
+            case REPLAYED -> LlmMetrics.Outcome.REPLAYED;
+            case SKIPPED_EXPIRED -> LlmMetrics.Outcome.SKIPPED_EXPIRED;
+            case SKIPPED_IN_PROGRESS -> LlmMetrics.Outcome.SKIPPED_IN_PROGRESS;
+            case SKIPPED_UNSUPPORTED_VERSION -> LlmMetrics.Outcome.SKIPPED_UNSUPPORTED_VERSION;
+        };
+    }
+
+    private Processed processOnce(LlmRequestMessage request) {
         if (!LlmTopics.isSupported(request.schemaVersion())) {
             log.warn("지원하지 않는 요청 버전 — 건너뜀: requestId={}, schemaVersion={}", request.requestId(), request.schemaVersion());
             return Processed.skipped(Outcome.SKIPPED_UNSUPPORTED_VERSION);
@@ -138,6 +165,8 @@ public class LlmRequestProcessor {
         }
 
         LlmResultMessage result = generate(request, now);
+        // 10-3b: 실제로 부른 호출만 토큰·시간을 센다 (캐시·예산 거절은 위에서 이미 반환 — 호출이 없음)
+        metrics.called(request.type(), result, Duration.between(now, clock.instant()));
         if (result.totalTokens() > 0) {
             usage.recordCall(now, result.inputTokens(), result.outputTokens());
         }

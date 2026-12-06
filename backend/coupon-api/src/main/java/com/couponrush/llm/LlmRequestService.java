@@ -63,25 +63,29 @@ public class LlmRequestService {
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
     private final LlmProperties properties;
+    private final LlmRequestMetrics metrics;   // 10-3b: 접수 거절·끝난 상태 수
     private final Clock clock;
 
     public LlmRequestService(LlmRequestRepository repository, LlmRateLimiter rateLimiter, LlmBudgetGuard budgetGuard,
                              KafkaTemplate<String, String> kafkaTemplate, ObjectMapper objectMapper,
-                             LlmProperties properties, Clock clock) {
+                             LlmProperties properties, LlmRequestMetrics metrics, Clock clock) {
         this.repository = repository;
         this.rateLimiter = rateLimiter;
         this.budgetGuard = budgetGuard;
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
         this.properties = properties;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
     public LlmRequestAcceptedResponse requestEventCopy(Long userId, EventCopyInput input, boolean regenerate) {
         // PostgreSQL TIMESTAMP 는 마이크로초까지 (Windows 시계는 100ns). 잘라 두지 않으면 메시지의 deadline 과 DB 의 deadline_at 이 미세하게 달라진다
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        budgetGuard.checkRemaining(now);      // 예산 소진이면 한도 횟수를 쓰기 전에 거절
-        rateLimiter.acquire(userId, now);
+        admit(LlmRequestType.EVENT_COPY, () -> {
+            budgetGuard.checkRemaining(now);      // 예산 소진이면 한도 횟수를 쓰기 전에 거절
+            rateLimiter.acquire(userId, now);
+        });
 
         UUID requestId = UUID.randomUUID();
         Instant deadline = now.plus(properties.requestTimeout());
@@ -101,8 +105,10 @@ public class LlmRequestService {
      */
     public LlmRequestAcceptedResponse requestEventSearch(long requestedBy, String rateSubject, EventSearchInput input) {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        budgetGuard.checkRemaining(now);
-        rateLimiter.acquireSearch(rateSubject, now);
+        admit(LlmRequestType.EVENT_SEARCH, () -> {
+            budgetGuard.checkRemaining(now);
+            rateLimiter.acquireSearch(rateSubject, now);
+        });
 
         UUID requestId = UUID.randomUUID();
         Instant deadline = now.plus(properties.search().requestTimeout());
@@ -122,8 +128,10 @@ public class LlmRequestService {
      */
     public LlmRequestMessage prepareChatbot(long userId, ChatbotInput input) {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        budgetGuard.checkRemaining(now);
-        rateLimiter.acquireChatbot(userId, now);
+        admit(LlmRequestType.CHATBOT, () -> {
+            budgetGuard.checkRemaining(now);
+            rateLimiter.acquireChatbot(userId, now);
+        });
 
         UUID requestId = UUID.randomUUID();
         Instant deadline = now.plus(properties.chatbot().requestTimeout());
@@ -141,7 +149,7 @@ public class LlmRequestService {
         Map<UUID, LlmRequest> found = repository.findAllById(requestIds).stream()
                 .filter(request -> request.getType() == LlmRequestType.CHATBOT)
                 .collect(Collectors.toMap(LlmRequest::getRequestId, Function.identity()));
-        found.replaceAll((id, request) -> request.isExpiredPending(now) && repository.timeoutIfExpired(id, now) == 1
+        found.replaceAll((id, request) -> request.isExpiredPending(now) && timeoutIfExpired(id, LlmRequestType.CHATBOT, now)
                 ? repository.findById(id).orElseThrow()
                 : request);
         return found;
@@ -161,7 +169,7 @@ public class LlmRequestService {
         LlmRequest request = repository.findById(requestId)
                 .filter(found -> found.getType() == LlmRequestType.EVENT_SEARCH)
                 .orElseThrow(() -> new BusinessException(ErrorCode.EVENT_SEARCH_NOT_FOUND));
-        if (request.isExpiredPending(clock.instant()) && repository.timeoutIfExpired(requestId, clock.instant()) == 1) {
+        if (request.isExpiredPending(clock.instant()) && timeoutIfExpired(requestId, LlmRequestType.EVENT_SEARCH, clock.instant())) {
             return repository.findById(requestId).orElseThrow();
         }
         return request;
@@ -184,10 +192,31 @@ public class LlmRequestService {
     public LlmRequestResponse get(UUID requestId, Long userId) {
         LlmRequest request = findOwned(requestId, userId);
         Instant now = clock.instant();
-        if (request.isExpiredPending(now) && repository.timeoutIfExpired(requestId, now) == 1) {
+        if (request.isExpiredPending(now) && timeoutIfExpired(requestId, request.getType(), now)) {
             request = findOwned(requestId, userId);
         }
         return LlmRequestResponse.of(request, candidatesOf(request));
+    }
+
+    /**
+     * 10-3b: 접수 검사(예산 → 한도). 거절이면 사유별로 세고 그대로 던진다 — 에러로 응답할지 키워드 검색으로 대신할지는 호출하는 쪽이 정한다
+     */
+    private void admit(LlmRequestType type, Runnable checks) {
+        try {
+            checks.run();
+        } catch (BusinessException e) {
+            metrics.rejected(type, e);
+            throw e;
+        }
+    }
+
+    /** 마감이 지났으면 그 자리에서 TIMEOUT — 실제로 바꾼 경우(1행)에만 지표 1건 (스케줄러와 겹쳐도 한쪽만 센다) */
+    private boolean timeoutIfExpired(UUID requestId, LlmRequestType type, Instant now) {
+        boolean changed = repository.timeoutIfExpired(requestId, now) == 1;
+        if (changed) {
+            metrics.failed(type, LlmFailureReason.TIMEOUT);
+        }
+        return changed;
     }
 
     private LlmRequest findOwned(UUID requestId, Long userId) {
@@ -219,7 +248,9 @@ public class LlmRequestService {
     private BusinessException publishFailed(LlmRequestMessage message, Exception cause) {
         log.warn("LLM 요청 발행 실패: requestId={}", message.requestId(), cause);
         try {
-            repository.fail(message.requestId(), LlmFailureReason.PUBLISH_FAILED.name(), null, 0, 0, clock.instant());
+            if (repository.fail(message.requestId(), LlmFailureReason.PUBLISH_FAILED.name(), null, 0, 0, clock.instant()) == 1) {
+                metrics.failed(message.type(), LlmFailureReason.PUBLISH_FAILED);
+            }
         } catch (RuntimeException e) {
             log.error("발행 실패 기록 실패: requestId={} (마감 후 TIMEOUT 으로 정리됨)", message.requestId(), e);
         }

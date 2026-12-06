@@ -230,6 +230,10 @@ docker compose --profile monitoring up -d     # 끄기: docker compose --profile
   같은 폴더의 **"Coupon Rush — 업무 지표"**(10-3)는 앱 코드가 직접 세는 숫자입니다 — 발급 판정 결과(통과·소진·이미 받음…), Kafka 발행 실패,
   초당 접수 vs DB 반영, 접수 → DB 반영 시간(p50/p95/p99), 최종 결과(COMPLETED / FAILED 사유별), 컨슈머 재시도·DLT.
   지표 이름은 `coupon_issue_*`(Prometheus Query 에 `coupon_issue` 를 치면 자동완성). 회원·쿠폰 ID 는 지표에 넣지 않습니다 — 이벤트별 숫자는 9단계 결과 통계 화면.
+  아래쪽 **LLM·검색** 구역(10-3b): 오늘 쓴 토큰 / 하루 예산, AI 조건으로 끝난 검색 비율, 검색이 어떻게 끝났나(AI 조건 / 키워드 대체 사유),
+  접수 거절(한도·예산), 끝난 상태(TIMEOUT 등), llm-service 처리 결과(캐시 포함), 토큰(분당), 호출 시간 p95, 늦게 와서 버린 결과, 챗봇 도구 호출.
+  지표 이름은 `llm_*`·`event_search_*`. llm-service 쪽 패널(토큰·예산·처리 결과·도구)은 **llm-service 를 bootRun 으로 띄웠을 때만** 값이 있습니다.
+  fake 제공자의 토큰은 글자 수로 흉내 낸 값입니다.
 - **Prometheus** http://localhost:9090 → Status → Targets 에서 앱마다 수집 성공(UP)/실패를 봅니다.
 - 두 화면 모두 이 PC(127.0.0.1)에서만 열립니다.
 - **mcp-server는 평소 DOWN이 정상**입니다(관리 포트가 127.0.0.1에만 열려 컨테이너에서 닿지 않음). 지표를 보려면 `.\gradlew :mcp-server:bootRun --args="--management.server.address=0.0.0.0"`.

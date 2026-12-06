@@ -47,6 +47,20 @@ class ManagementPortTest {
     }
 
     @Test
+    void LLM_업무_지표가_Prometheus_이름으로_나온다() throws Exception {
+        // 10-3b: 기동 때 0 으로 미리 만든 카운터와 게이지 — 대시보드 쿼리가 이 이름을 쓴다
+        String metrics = get(managementPort, "/actuator/prometheus").body();
+
+        assertThat(metrics)
+                .containsPattern("llm_requests_processed_total\\{[^}]*outcome=\"cached\"[^}]*type=\"event_search\"")
+                .containsPattern("llm_tokens_total\\{[^}]*direction=\"input\"")
+                .contains("llm_call_seconds_bucket")                       // 히스토그램 → p95
+                .contains("llm_budget_used_tokens")
+                .contains("llm_budget_daily_tokens")
+                .containsPattern("llm_chatbot_tool_calls_total\\{[^}]*tool=\"get_my_coupons\"");
+    }
+
+    @Test
     void 관리_포트의_health_는_Redis_를_포함한_전체_상태다() throws Exception {
         HttpResponse<String> response = get(managementPort, "/actuator/health");
 

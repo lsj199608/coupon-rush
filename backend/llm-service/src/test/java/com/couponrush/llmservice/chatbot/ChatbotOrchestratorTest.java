@@ -15,6 +15,8 @@ import com.couponrush.llmservice.client.LlmCallException;
 import com.couponrush.llmservice.client.TestProperties;
 import org.junit.jupiter.api.Test;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -36,6 +38,8 @@ class ChatbotOrchestratorTest {
     private final Instant now = Instant.parse("2030-01-01T00:00:00Z");
     private final Instant deadline = now.plusSeconds(60);
     private final ChatbotInput input = new ChatbotInput("커피 쿠폰 있어?", List.of());
+    // 10-3b: 도구 호출 지표는 실제 Micrometer 를 메모리 registry 로 — 값을 그대로 읽어 검증
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
     // ───────────────────────── 가짜들 ─────────────────────────
 
@@ -120,7 +124,8 @@ class ChatbotOrchestratorTest {
     }
 
     private ChatbotOrchestrator orchestrator(ChatbotModel model, ToolGateway tools, Clock clock) {
-        return new ChatbotOrchestrator(model, tools, TestProperties.withAnthropic(TestProperties.anthropic("http://unused")), clock);
+        return new ChatbotOrchestrator(model, tools, TestProperties.withAnthropic(TestProperties.anthropic("http://unused")),
+                new ChatbotToolMetrics(registry), clock);
     }
 
     private ChatbotOrchestrator orchestrator(ChatbotModel model, ToolGateway tools) {
@@ -163,6 +168,9 @@ class ChatbotOrchestratorTest {
         assertThat(model.results.get(1)).as("요청한 호출마다 결과가 하나씩 — 짝이 빠지면 API 가 거절한다").hasSize(3);
         assertThat(model.toolsAllowed).containsExactly(true, true, false);
         assertThat(completion.reply().text()).isEqualTo("지금까지 찾은 결과예요.");
+        // 10-3b: 실행한 5회는 success, 한도로 건너뛴 1회는 limit
+        assertThat(toolCalls("search_events", "success")).isEqualTo(5);
+        assertThat(toolCalls("search_events", "limit")).isEqualTo(1);
     }
 
     @Test
@@ -251,5 +259,39 @@ class ChatbotOrchestratorTest {
         assertThat(chatbot.maxToolCalls()).isEqualTo(5);
         assertThat(chatbot.turnTokenCap()).isEqualTo(20_000);
         assertThat(chatbot.deadlineMargin()).isEqualTo(Duration.ofSeconds(5));
+    }
+
+    @Test
+    void 모델이_지어낸_도구_이름은_other_로_묶고_도구_오류는_error_로_센다() {
+        // 도구 이름은 모델이 정하는 값 — 그대로 태그에 넣으면 이상한 이름마다 시계열이 생긴다
+        ScriptedModel model = new ScriptedModel()
+                .then(new ModelTurn.ToolRequests(List.of(new ToolCall("x1", "delete_everything", Map.of())), "m", 1, 1))
+                .then(answer("그런 도구는 없어요.", 1, 1));
+        ToolGateway erroringTools = userId -> new ToolSession() {
+            @Override
+            public List<ToolSpec> tools() {
+                return List.of();
+            }
+
+            @Override
+            public ToolOutcome call(ToolCall call) {
+                return ToolOutcome.error(call.id(), "알 수 없는 도구");
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+
+        orchestrator(model, erroringTools).answer(7L, input, now, deadline);
+
+        assertThat(toolCalls("other", "error")).isEqualTo(1);
+        assertThat(registry.find("llm.chatbot.tool.calls").tag("tool", "delete_everything").counter()).isNull();
+        // 기동 때 미리 만든 조합: 도구 3개 + other × 결과 3종
+        assertThat(registry.find("llm.chatbot.tool.calls").counters()).hasSize(12);
+    }
+
+    private double toolCalls(String tool, String outcome) {
+        return registry.get("llm.chatbot.tool.calls").tag("tool", tool).tag("outcome", outcome).counter().count();
     }
 }

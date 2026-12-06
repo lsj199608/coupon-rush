@@ -91,6 +91,18 @@ class ManagementPortTest {
     }
 
     @Test
+    void LLM_검색_업무_지표가_Prometheus_이름으로_나온다() throws Exception {
+        // 10-3b: coupon-api 쪽 LLM 지표(접수 거절·끝난 상태·늦은 결과)와 검색 접수 지표 — 모두 기동 때 0 으로 미리 있다
+        String metrics = get(managementPort, "/actuator/prometheus").body();
+
+        assertThat(metrics)
+                .containsPattern("llm_requests_rejected_total\\{[^}]*reason=\"budget_exceeded\"[^}]*type=\"chatbot\"")
+                .containsPattern("llm_requests_finished_total\\{[^}]*reason=\"TIMEOUT\"[^}]*status=\"failed\"[^}]*type=\"event_search\"")
+                .containsPattern("llm_results_late_total\\{[^}]*type=\"event_copy\"")
+                .containsPattern("event_search_requests_total\\{[^}]*path=\"keyword\"[^}]*reason=\"RATE_LIMITED\"");
+    }
+
+    @Test
     void 관리_포트의_health_는_DB_Redis_를_포함한_전체_상태다() throws Exception {
         HttpResponse<String> response = get(managementPort, "/actuator/health");
 

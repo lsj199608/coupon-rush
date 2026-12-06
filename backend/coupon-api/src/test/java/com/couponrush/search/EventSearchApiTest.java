@@ -6,6 +6,8 @@ import com.couponrush.coupon.Coupon;
 import com.couponrush.coupon.CouponRepository;
 import com.couponrush.llm.LlmRateLimiter;
 import com.couponrush.llm.LlmRequest;
+import com.couponrush.llm.LlmRequestTimeouts;
+import com.couponrush.llm.LlmResultHandler;
 import com.couponrush.llm.LlmRequestRepository;
 import com.couponrush.llm.LlmRequestService;
 import com.couponrush.llm.LlmRequestStatus;
@@ -28,6 +30,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -78,6 +81,9 @@ class EventSearchApiTest {
     @Autowired ConsumerFactory<String, String> consumerFactory;
     @Autowired JdbcTemplate jdbcTemplate;
     @Autowired StringRedisTemplate redisTemplate;
+    @Autowired MeterRegistry registry;          // 10-3b 지표 (컨텍스트 공유 → 값은 전후 차이로)
+    @Autowired LlmRequestTimeouts timeouts;
+    @Autowired LlmResultHandler resultHandler;
 
     final Instant now = Instant.now();
     User user;
@@ -377,6 +383,95 @@ class EventSearchApiTest {
             llmRequestRepository.save(LlmRequest.pending(copyRequest, LlmRequestType.EVENT_COPY, user.getId(), "{}",
                     Instant.now(), Instant.now().plusSeconds(60)));
             mockMvc.perform(get("/api/coupons/search/{id}", copyRequest)).andExpect(status().isNotFound());
+        }
+    }
+
+    // ───────────────────────── 지표 (10-3b) ─────────────────────────
+
+    @Nested
+    class 지표 {
+
+        @Test
+        void AI_로_보낸_검색은_접수_때_한_번_끝날_때_한_번만_센다() throws Exception {
+            double ai = searchRequests("ai", "NONE");
+            double completed = finished("event_search", "completed", "NONE");
+            double late = late("event_search");
+
+            UUID requestId = accept("커피", null);
+            LlmResultMessage result = LlmResultMessage.searchCompleted(requestId, EventSearchFilter.empty(), "fake", 10, 5, false, 3, Instant.now());
+            publish(result);
+            awaitFinished(requestId);
+            poll(requestId);   // 화면 폴링이 여러 번 와도
+            // 같은 결과가 다시 와도 (Kafka 재전달) — 컨슈머를 기다리지 않게 처리기를 직접 불러 바로 확인
+            assertThat(resultHandler.handle(result)).isEqualTo(LlmResultHandler.Outcome.IGNORED_ALREADY_FINISHED);
+
+            assertThat(searchRequests("ai", "NONE") - ai).as("접수 때 1번").isEqualTo(1);
+            assertThat(finished("event_search", "completed", "NONE") - completed).as("상태가 바뀐 순간 1번").isEqualTo(1);
+            assertThat(late("event_search") - late).as("재전달은 버려진 비용이 아니다").isZero();
+        }
+
+        @Test
+        void 마감이_지나면_TIMEOUT_1건_그_뒤에_온_결과는_늦은_결과로_센다() throws Exception {
+            double timeout = finished("event_search", "failed", "TIMEOUT");
+            double late = late("event_search");
+            UUID requestId = accept("치킨", null);
+            jdbcTemplate.update("UPDATE llm_requests SET deadline_at = now() - interval '1 second' WHERE request_id = ?", requestId);
+
+            poll(requestId);   // 조회 때 TIMEOUT 확정
+            poll(requestId);   // 두 번째 조회는 이미 끝난 요청
+            publish(LlmResultMessage.searchCompleted(requestId, EventSearchFilter.empty(), "fake", 10, 5, false, 3, Instant.now()));
+
+            assertThat(finished("event_search", "failed", "TIMEOUT") - timeout).isEqualTo(1);
+            await().atMost(WAIT).untilAsserted(() ->
+                    assertThat(late("event_search") - late).as("비용은 나갔는데 버려진 결과").isEqualTo(1));
+        }
+
+        @Test
+        void 스케줄러가_정리한_TIMEOUT_도_기능별로_센다() throws Exception {
+            double timeout = finished("event_search", "failed", "TIMEOUT");
+            accept("커피", null);
+            accept("치킨", null);
+            jdbcTemplate.update("UPDATE llm_requests SET deadline_at = now() - interval '1 second'");
+
+            assertThat(timeouts.sweep()).isEqualTo(2);
+
+            assertThat(finished("event_search", "failed", "TIMEOUT") - timeout).isEqualTo(2);
+        }
+
+        @Test
+        void 예산_소진과_한도_초과는_접수_거절과_키워드_검색으로_센다() throws Exception {
+            double budgetRejected = rejected("event_search", "budget_exceeded");
+            double budgetKeyword = searchRequests("keyword", "BUDGET_EXCEEDED");
+            double rateRejected = rejected("event_search", "rate_limited");
+            double rateKeyword = searchRequests("keyword", "RATE_LIMITED");
+
+            for (int i = 0; i < 10; i++) {
+                accept("치킨 " + i, null);
+            }
+            search("치킨", null).andExpect(jsonPath("$.fallbackReason").value("RATE_LIMITED"));
+            redisTemplate.opsForHash().put(LlmUsageKeys.usageKey(Instant.now()), LlmUsageKeys.TOTAL_TOKENS, "50000");
+            search("커피", null).andExpect(jsonPath("$.fallbackReason").value("BUDGET_EXCEEDED"));
+
+            assertThat(rejected("event_search", "rate_limited") - rateRejected).isEqualTo(1);
+            assertThat(searchRequests("keyword", "RATE_LIMITED") - rateKeyword).isEqualTo(1);
+            assertThat(rejected("event_search", "budget_exceeded") - budgetRejected).isEqualTo(1);
+            assertThat(searchRequests("keyword", "BUDGET_EXCEEDED") - budgetKeyword).isEqualTo(1);
+        }
+
+        private double searchRequests(String path, String reason) {
+            return registry.get("event.search.requests").tag("path", path).tag("reason", reason).counter().count();
+        }
+
+        private double finished(String type, String status, String reason) {
+            return registry.get("llm.requests.finished").tag("type", type).tag("status", status).tag("reason", reason).counter().count();
+        }
+
+        private double rejected(String type, String reason) {
+            return registry.get("llm.requests.rejected").tag("type", type).tag("reason", reason).counter().count();
+        }
+
+        private double late(String type) {
+            return registry.get("llm.results.late").tag("type", type).counter().count();
         }
     }
 }

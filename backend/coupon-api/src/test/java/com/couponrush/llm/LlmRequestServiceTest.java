@@ -50,7 +50,7 @@ class LlmRequestServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private final LlmRequestService service = new LlmRequestService(repository, rateLimiter, budgetGuard, kafkaTemplate, objectMapper,
-            properties, Clock.fixed(NOW, ZoneOffset.UTC));
+            properties, new LlmRequestMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()), Clock.fixed(NOW, ZoneOffset.UTC));
 
     private final EventCopyInput input = new EventCopyInput("봄맞이", EventCopyTone.FRIENDLY, 10, null, null);
 

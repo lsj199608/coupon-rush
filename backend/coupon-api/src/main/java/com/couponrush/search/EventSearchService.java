@@ -38,10 +38,12 @@ public class EventSearchService {
 
     private final LlmRequestService llmRequestService;
     private final CouponService couponService;
+    private final EventSearchMetrics metrics;   // 10-3b: 접수 때 AI 로 갔나 / 키워드로 대신했나
 
-    public EventSearchService(LlmRequestService llmRequestService, CouponService couponService) {
+    public EventSearchService(LlmRequestService llmRequestService, CouponService couponService, EventSearchMetrics metrics) {
         this.llmRequestService = llmRequestService;
         this.couponService = couponService;
+        this.metrics = metrics;
     }
 
     /**
@@ -54,14 +56,20 @@ public class EventSearchService {
         try {
             LlmRequestAcceptedResponse accepted =
                     llmRequestService.requestEventSearch(requestedBy, rateSubject, new EventSearchInput(query));
+            metrics.sentToAi();
             return EventSearchResponse.pending(accepted.requestId(), query, accepted.deadlineAt());
         } catch (BusinessException e) {
-            return fallback(null, query, reasonOf(e));
+            return fallbackAtAccept(query, reasonOf(e));
         } catch (RuntimeException e) {
             // Redis(한도·예산 확인) 장애 등. 검색 자체는 DB 로 계속 된다
             log.warn("AI 검색 접수 실패 — 키워드 검색으로 대신: query 길이={}", query.length(), e);
-            return fallback(null, query, SearchFallbackReason.LLM_UNAVAILABLE);
+            return fallbackAtAccept(query, SearchFallbackReason.LLM_UNAVAILABLE);
         }
+    }
+
+    private EventSearchResponse fallbackAtAccept(String query, SearchFallbackReason reason) {
+        metrics.keywordAtAccept(reason);
+        return fallback(null, query, reason);
     }
 
     public EventSearchResponse get(UUID requestId) {

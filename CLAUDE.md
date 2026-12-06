@@ -344,7 +344,19 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
           발급 경로 추가 비용 = 메모리 숫자 +1. 테스트: CouponIssueMetricsTest(5, 실제 Kafka·Redis·DB — 값은 테스트 전후 차이로, 같은 registry 공유),
           AsyncCouponIssueRequesterTest(SimpleMeterRegistry), ManagementPortTest(Prometheus 이름).
           테스트 메모: 같은 컨텍스트 registry 를 공유해 Timer.max 는 다른 테스트 값이 남는다(AsyncCouponIssueFlowTest 가 90분 전 시각 메시지 → 5,400초) — max 로 검증하지 말 것
-    - [ ] 10-3b) LLM·검색: 요청 결과·토큰·오늘 사용 토큰/예산 게이지·검색 방식(AI/키워드 대체 사유)·접수 거절
+    - [x] 10-3b) LLM·검색 (2026-12-06) — 화면 확인: 검색 5(새로 4·캐시 1)·문구 추천 3(새로 2·캐시 1)·챗봇 4(mcp-server 없이 → LLM_UNAVAILABLE, 도구 호출 0·토큰 0)이 DB·coupon-api·llm-service 지표 모두 일치, 예산 게이지 936 = 토큰 합. llm-service 중단 → TIMEOUT 은 테스트로만.
+          llm-service processing/LlmMetrics: llm_requests_processed_total{type, outcome(completed·failed·cached·budget_rejected·replayed·skipped_*), reason}(요청당 1건,
+          process() 바깥에서 한 번 — 예외로 끝나면 안 셈), llm_tokens_total{type, direction}, llm_call_seconds{type, status}(실제 호출만, 챗봇은 도구 루프 전체),
+          게이지 llm_budget_used_tokens(**Redis 장부 llm:usage 를 긁을 때 읽음** — 예산 판정과 같은 숫자, 재시작·한국 날짜 경계 무관, 여러 대면 max) / llm_budget_daily_tokens.
+          chatbot/ChatbotToolMetrics: llm_chatbot_tool_calls_total{tool, outcome(success·error·limit)} — **모델이 지어낸 도구 이름은 other**(태그 폭발 방지, 도구 추가 시 목록에도).
+          coupon-api llm/LlmRequestMetrics: llm_requests_rejected_total{type, reason(rate_limited·daily_limit·budget_exceeded)}(admit() 가 예산·한도 검사를 감쌈),
+          llm_requests_finished_total{type, status, reason} — **조건부 UPDATE 가 1행일 때만**(결과 반영·조회 때 TIMEOUT·스케줄러 TIMEOUT·발행 실패) → 재전달·폴링·경합에도 요청당 1건.
+          결과 메시지에 type 이 없어 반영 직후 행을 한 번 더 읽는다. 스케줄러는 기능별 UPDATE(timeoutAllExpiredOfType, 옛 timeoutAllExpired 삭제)로 건수를 나눔.
+          llm_results_late_total{type} = TIMEOUT·PUBLISH_FAILED 로 끝난 요청에 온 결과만(같은 결과 재전달은 안 셈 — 버려진 비용 신호).
+          search/EventSearchMetrics: event_search_requests_total{path(ai·keyword), reason} — **접수(POST) 때 한 번**(조회 폴링마다 세면 부풀음). AI 결과는 finished{type=event_search}.
+          대시보드 업무 지표에 LLM·검색 구역(패널 10개). 테스트: llm-service CostControlFlowTest(지표 4)·ChatbotOrchestratorTest(도구 2)·ManagementPortTest,
+          coupon-api EventSearchApiTest 지표(4)·ManagementPortTest. 실제 확인: bootRun 2개 + 같은 검색 2번 → ai 2·completed 1·cached 1·finished completed 2·토큰·예산 게이지, Prometheus UP.
+          메모: coupon-api 재시작 직후 llm-results 파티션 배정(약 15초) 전 결과는 배정 뒤 반영된다(유실 아님)
     - [ ] 10-3c) 채팅: 현재 연결 수·메시지·거절·저장 성공/실패/버림
   - [ ] 10-4) 알림 규칙 (오류율, 랙 증가, 앱 다운)
   - [ ] 10-5) (나중) 로컬 Kubernetes → AWS에 올리기

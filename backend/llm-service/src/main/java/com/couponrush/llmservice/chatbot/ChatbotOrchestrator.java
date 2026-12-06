@@ -48,12 +48,15 @@ public class ChatbotOrchestrator implements ChatbotResponder {
     private final ChatbotModel model;
     private final ToolGateway tools;
     private final LlmServiceProperties.Chatbot config;
+    private final ChatbotToolMetrics toolMetrics;   // 10-3b: 도구 호출 수 (도구·결과별)
     private final Clock clock;
 
-    public ChatbotOrchestrator(ChatbotModel model, ToolGateway tools, LlmServiceProperties properties, Clock clock) {
+    public ChatbotOrchestrator(ChatbotModel model, ToolGateway tools, LlmServiceProperties properties,
+                               ChatbotToolMetrics toolMetrics, Clock clock) {
         this.model = model;
         this.tools = tools;
         this.config = properties.chatbot();
+        this.toolMetrics = toolMetrics;
         this.clock = clock;
     }
 
@@ -84,11 +87,14 @@ public class ChatbotOrchestrator implements ChatbotResponder {
                 for (ToolCall call : requests.calls()) {
                     if (toolCalls >= config.maxToolCalls()) {
                         outcomes.add(ToolOutcome.error(call.id(), TOOL_LIMIT_MESSAGE));
+                        toolMetrics.record(call.name(), ChatbotToolMetrics.Outcome.LIMIT);
                         continue;
                     }
                     toolCalls++;
                     log.info("챗봇 도구 호출 {}/{}: tool={}", toolCalls, config.maxToolCalls(), call.name());
-                    outcomes.add(session.call(call));
+                    ToolOutcome outcome = session.call(call);
+                    toolMetrics.record(call.name(), outcome.isError() ? ChatbotToolMetrics.Outcome.ERROR : ChatbotToolMetrics.Outcome.SUCCESS);
+                    outcomes.add(outcome);
                 }
                 conversation.addToolResults(outcomes);
             }

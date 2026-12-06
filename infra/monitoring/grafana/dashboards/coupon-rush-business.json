@@ -143,6 +143,691 @@
         ]
       },
       "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 102,
+      "type": "row",
+      "title": "LLM·검색 — AI 기능 (coupon-api = 접수·마무리, llm-service = 처리·토큰)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 8,
+      "type": "gauge",
+      "title": "오늘 쓴 토큰 / 하루 예산",
+      "description": "오늘(한국 날짜) 쓴 LLM 토큰 ÷ 하루 예산(LLM_DAILY_TOKEN_BUDGET). 예산 판정이 쓰는 바로 그 Redis 장부(llm:usage:{yyyyMMdd})를 llm-service 가 읽어 내놓는 값이라 앱을 재시작해도 그대로다. 100% 가 되면 새 요청은 접수 단계에서 거절되고 검색은 키워드 검색으로 대신한다(10-4 알림 후보: 80%). llm-service 가 꺼져 있으면 값이 없다. fake 제공자의 토큰은 글자 수로 흉내 낸 값.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(llm_budget_used_tokens{application=\"llm-service\"}) / max(llm_budget_daily_tokens{application=\"llm-service\"})",
+          "legendFormat": "사용률",
+          "instant": true
+        }
+      ],
+      "options": {
+        "showThresholdMarkers": true,
+        "showThresholdLabels": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "AI 조건으로 끝난 검색 비율",
+      "description": "자연어 검색 중 AI 가 만든 조건으로 검색된 비율 = AI 조건 완료 ÷ 전체 검색 접수(화면 위 시간 범위). 나머지는 키워드 검색으로 대신했다 — 이유는 아래 '검색이 어떻게 끝났나'. 검색이 없으면 값이 없다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 29,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(llm_requests_finished_total{application=\"coupon-api\", type=\"event_search\", status=\"completed\"}[$__range])) / sum(increase(event_search_requests_total{application=\"coupon-api\"}[$__range]))",
+          "legendFormat": "AI 조건",
+          "instant": true
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 0,
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.9
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "늦게 와서 버린 결과",
+      "description": "마감(TIMEOUT)·발행 실패로 이미 끝난 요청에 llm-service 결과가 늦게 도착한 수. 토큰(비용)은 나갔는데 아무도 못 본 결과다. 꾸준히 보이면 마감(검색 15초·문구·챗봇 60초)이 모델 응답 시간보다 짧다는 신호. 같은 결과의 Kafka 재전달은 세지 않는다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 29,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(llm_results_late_total{application=\"coupon-api\"}[$__range]))",
+          "legendFormat": "늦은 결과",
+          "instant": true
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "접수 거절 (한도·예산)",
+      "description": "coupon-api 가 접수 단계에서 거절해 요청 행·Kafka 메시지가 아예 안 생긴 수. rate_limited = 분당 한도, daily_limit = 하루 한도, budget_exceeded = 오늘 토큰 예산 소진. 검색은 거절돼도 키워드 검색 결과를 준다(에러 아님). 0 인 줄은 숨긴다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 29,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (type, reason) (increase(llm_requests_rejected_total{application=\"coupon-api\"}[$__range])) > 0",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "type": 0,
+              "reason": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "type": "기능",
+              "reason": "사유",
+              "Value": "건수"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "건수",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          },
+          "noValue": "거절 없음"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "bargauge",
+      "title": "검색이 어떻게 끝났나 (화면 위 시간 범위 동안)",
+      "description": "AI 조건 = llm-service 가 만든 조건으로 DB 검색. 키워드 대체(AI 실패) = AI 에게 보냈지만 그 사유로 끝나 키워드 검색 — TIMEOUT(15초 안에 결과 없음, llm-service 가 꺼졌거나 느림), LLM_UNAVAILABLE·INVALID_OUTPUT 등. 키워드 대체(접수 때) = AI 에게 보내지도 않고 바로 키워드 검색 — RATE_LIMITED(한도), BUDGET_EXCEEDED(예산), LLM_UNAVAILABLE(Redis·Kafka 문제). 0 인 줄은 숨긴다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(llm_requests_finished_total{application=\"coupon-api\", type=\"event_search\", status=\"completed\"}[$__range])) > 0",
+          "legendFormat": "AI 조건",
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (reason) (increase(llm_requests_finished_total{application=\"coupon-api\", type=\"event_search\", status=\"failed\"}[$__range])) > 0",
+          "legendFormat": "키워드 대체(AI 실패) {{reason}}",
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (reason) (increase(event_search_requests_total{application=\"coupon-api\", path=\"keyword\"}[$__range])) > 0",
+          "legendFormat": "키워드 대체(접수 때) {{reason}}",
+          "instant": true
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "valueMode": "text",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "noValue": "검색 없음"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AI 조건"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "LLM 요청이 끝난 상태 (coupon-api 기준)",
+      "description": "접수된 LLM 요청(문구 생성·검색·챗봇)이 결국 어떻게 끝났나 — PENDING 에서 상태가 실제로 바뀐 순간 1번만 센다(재전달·폴링으로 부풀지 않음). FAILED 사유: TIMEOUT(마감까지 결과 없음), PUBLISH_FAILED(Kafka 발행 실패), LLM_UNAVAILABLE(모델·도구 서버 장애), INVALID_OUTPUT(형식 오류), CONTENT_REFUSED(모델 거절), BUDGET_EXCEEDED(처리 중 예산 소진). 0 인 줄은 숨긴다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 37,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (type, status, reason) (increase(llm_requests_finished_total{application=\"coupon-api\"}[$__range])) > 0",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "type": 0,
+              "status": 1,
+              "reason": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "type": "기능",
+              "status": "결과",
+              "reason": "사유",
+              "Value": "건수"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "건수",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          },
+          "noValue": "요청 없음"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "결과"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "completed": {
+                        "color": "green"
+                      },
+                      "failed": {
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "사유"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "NONE": {
+                        "text": "-"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "llm-service 처리 결과",
+      "description": "llm-service 가 요청 하나를 어떻게 처리했나. completed = LLM 을 불러 결과를 만듦, cached = 응답 캐시로 답함(비용 0), failed = LLM 실패(사유), budget_rejected = 처리 시점에 예산 소진, replayed = 이미 처리한 요청의 재전달(LLM 호출 0), skipped_expired = 마감이 지나 건너뜀(llm-service 가 밀렸다는 신호), skipped_in_progress = 다른 작업자가 처리 중. 챗봇은 캐시하지 않는다. 0 인 줄은 숨긴다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 37,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (type, outcome, reason) (increase(llm_requests_processed_total{application=\"llm-service\"}[$__range])) > 0",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "type": 0,
+              "outcome": 1,
+              "reason": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "type": "기능",
+              "outcome": "처리",
+              "reason": "사유",
+              "Value": "건수"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "건수",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          },
+          "noValue": "처리 없음 (llm-service 꺼짐?)"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "사유"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "NONE": {
+                        "text": "-"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "토큰 사용 (분당)",
+      "description": "실제 LLM 호출이 1분 동안 쓴 토큰(기능·입력/출력별). 캐시 응답·예산 거절은 호출이 없어 0. 실패한 호출도 쓴 토큰은 센다(비용은 나갔다). fake 제공자는 글자 수로 흉내 낸 값이라 실제 비용은 Claude API 를 켠 뒤에 의미가 있다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (type, direction) (increase(llm_tokens_total{application=\"llm-service\"}[1m]))",
+          "legendFormat": "{{type}} {{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "LLM 호출 시간 p95",
+      "description": "실제 LLM 호출 시간의 95% 값(기능별, 최근 5분). 챗봇은 모델 ↔ 도구를 오가는 질문 전체 시간. 마감(검색 15초, 문구·챗봇 60초)에 가까워지면 TIMEOUT·늦은 결과가 늘어난다. 호출이 드물면 선이 끊긴다. fake 제공자는 설정한 지연(app.llm.fake.delay)이 그대로 보인다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 46,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, type) (rate(llm_call_seconds_bucket{application=\"llm-service\"}[5m])))",
+          "legendFormat": "{{type}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "챗봇 도구 호출",
+      "description": "챗봇이 부른 mcp-server 도구(도구·결과별). success = 결과를 받음, error = 도구 오류(없는 이벤트, coupon-api·mcp-server 장애 등 — 모델이 읽고 설명한다), limit = 질문당 도구 한도(5회)를 넘어 실행 안 함. 모델이 없는 도구 이름을 지어내면 other. 0 인 줄은 숨긴다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 46,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tool, outcome) (increase(llm_chatbot_tool_calls_total{application=\"llm-service\"}[$__range])) > 0",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "tool": 0,
+              "outcome": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "tool": "도구",
+              "outcome": "결과",
+              "Value": "건수"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "건수",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          },
+          "noValue": "도구 호출 없음"
+        },
+        "overrides": []
+      }
     }
   ]
 }

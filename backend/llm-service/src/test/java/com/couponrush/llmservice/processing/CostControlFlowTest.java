@@ -20,6 +20,7 @@ import com.couponrush.llmservice.chatbot.tool.ToolSpec;
 import com.couponrush.llmservice.client.FakeLlmClient;
 import com.couponrush.llmservice.client.LlmCallException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterEach;
@@ -59,6 +60,7 @@ class CostControlFlowTest {
     @Autowired ConsumerFactory<String, String> consumerFactory;
     @Autowired ObjectMapper objectMapper;
     @Autowired StringRedisTemplate redisTemplate;
+    @Autowired MeterRegistry registry;   // 10-3b 지표 — 컨텍스트가 공유되므로 값은 테스트 전후 차이로 본다
     @MockitoSpyBean FakeLlmClient llmClient;
     @MockitoSpyBean ChatbotOrchestrator chatbotResponder;
     /** mcp-server 대신 — 검색 결과 하나를 돌려주는 도구 */
@@ -298,5 +300,74 @@ class CostControlFlowTest {
 
         assertThat(result.failureReason()).isEqualTo(LlmFailureReason.BUDGET_EXCEEDED);
         verify(chatbotResponder, never()).answer(org.mockito.ArgumentMatchers.anyLong(), any(), any(), any());
+    }
+
+    // ───────────────────────── 지표 (10-3b) ─────────────────────────
+    // 처리기가 결과를 발행하기 "전에" 세므로, 결과를 받은 시점에는 이미 올라가 있다 (기다릴 필요 없음)
+
+    @Test
+    void 지표_첫_요청은_completed_와_토큰_같은_입력은_cached_로_세고_토큰은_한_번만() throws Exception {
+        double completed = processed("event_copy", "completed", "NONE");
+        double cached = processed("event_copy", "cached", "NONE");
+        double input = tokens("event_copy", "input");
+        double output = tokens("event_copy", "output");
+        long calls = callTimer("event_copy", "completed").count();
+
+        LlmResultMessage first = process(request("지표 확인 할인", false));
+        process(request("지표 확인 할인", false));
+
+        assertThat(processed("event_copy", "completed", "NONE") - completed).isEqualTo(1);
+        assertThat(processed("event_copy", "cached", "NONE") - cached).isEqualTo(1);
+        assertThat(tokens("event_copy", "input") - input).as("캐시 응답은 토큰 0").isEqualTo(first.inputTokens());
+        assertThat(tokens("event_copy", "output") - output).isEqualTo(first.outputTokens());
+        assertThat(callTimer("event_copy", "completed").count() - calls).as("호출 시간도 실제 호출 1번만").isEqualTo(1);
+    }
+
+    @Test
+    void 지표_실패는_사유별로_예산_거절은_따로_센다() throws Exception {
+        doThrow(new LlmCallException(LlmFailureReason.INVALID_OUTPUT, "형식 오류", "fake", 300, 500, null))
+                .when(llmClient).generateEventCopy(any());
+        double invalid = processed("event_copy", "failed", "INVALID_OUTPUT");
+        double budget = processed("event_copy", "budget_rejected", "NONE");
+        double failedInput = tokens("event_copy", "input");
+
+        process(request("지표 실패", false));
+        redisTemplate.opsForHash().put(LlmUsageKeys.usageKey(Instant.now()), LlmUsageKeys.TOTAL_TOKENS, "50000");
+        process(request("지표 예산", false));
+
+        assertThat(processed("event_copy", "failed", "INVALID_OUTPUT") - invalid).isEqualTo(1);
+        assertThat(tokens("event_copy", "input") - failedInput).as("실패해도 쓴 토큰은 센다").isEqualTo(300);
+        assertThat(processed("event_copy", "budget_rejected", "NONE") - budget).isEqualTo(1);
+    }
+
+    @Test
+    void 지표_오늘_사용_토큰_게이지는_Redis_장부를_그대로_읽는다() {
+        redisTemplate.opsForHash().put(LlmUsageKeys.usageKey(Instant.now()), LlmUsageKeys.TOTAL_TOKENS, "1234");
+
+        assertThat(registry.get("llm.budget.used.tokens").gauge().value()).isEqualTo(1234);
+        assertThat(registry.get("llm.budget.daily.tokens").gauge().value()).isEqualTo(50_000);
+    }
+
+    @Test
+    void 지표_모든_기능_결과_사유_조합이_0_으로_미리_있다() {
+        for (String type : List.of("event_copy", "event_search", "chatbot")) {
+            for (String reason : List.of("LLM_UNAVAILABLE", "INVALID_OUTPUT", "CONTENT_REFUSED")) {
+                assertThat(registry.find("llm.requests.processed").tag("type", type).tag("outcome", "failed").tag("reason", reason).counter())
+                        .as(type + " " + reason).isNotNull();
+            }
+            assertThat(registry.find("llm.requests.processed").tag("type", type).tag("outcome", "skipped_expired").counter()).isNotNull();
+        }
+    }
+
+    private double processed(String type, String outcome, String reason) {
+        return registry.get("llm.requests.processed").tag("type", type).tag("outcome", outcome).tag("reason", reason).counter().count();
+    }
+
+    private double tokens(String type, String direction) {
+        return registry.get("llm.tokens").tag("type", type).tag("direction", direction).counter().count();
+    }
+
+    private io.micrometer.core.instrument.Timer callTimer(String type, String status) {
+        return registry.get("llm.call").tag("type", type).tag("status", status).timer();
     }
 }
