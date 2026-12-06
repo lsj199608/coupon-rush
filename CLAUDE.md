@@ -369,7 +369,20 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
           연결 수 패널은 **쌓기(stacking) 끔** — 쌓으면 위 선(member)이 합계 높이(member + anonymous)에 그려져 "member 2"로 읽혔다(브라우저 확인 중 발견).
           확인 메모: 같은 브라우저의 새 창·탭은 refresh 쿠키를 같이 써서 회원 연결 — 비로그인은 시크릿 창. 개발 모드(StrictMode)는 창마다 티켓 2번(연결 열었다 닫고 다시).
           테스트: WebChatRoomTest 지표 4개(연결 수 증감·보내기 거절 사유별·연결 거절·0 으로 미리 있음), ManagementPortTest(이름). web-chat-service 84개 통과
-  - [ ] 10-4) 알림 규칙 (오류율, 랙 증가, 앱 다운)
+  - [x] 10-4) 알림 규칙 (2026-12-06) — 2026-12-06 결정: 보낼 곳 없이 화면에서만(Alertmanager), 로컬 앱 다운은 mcp-server만 제외. 자바 코드 변경 없음.
+        규칙 infra/monitoring/prometheus/rules/coupon-rush.rules.yml(13개, 그룹 4): 서버 — AppDown(up == 0, 1분, critical), HighHttp5xxRate(5% 넘음 **그리고 초당 0.1건 이상** —
+        적은 표본 오판 방지, 5분), SlowResponses(p95 > 1초, 10분), DbConnectionPending(2분), HeapAlmostFull(90%, 최대가 -1 인 영역 빼고, 10분) /
+        발급 — IssuePublishFailed(critical)·IssueSentToDlt·IssueStockNotReady(increase[5m] > 0, for 없음 = 한 건이면 바로, 5분 뒤 저절로 해제), KafkaConsumerLagHigh(1,000, 5분) /
+        LLM — 예산 80%, 10분에 TIMEOUT 3건 넘음 / 채팅 — 저장 포기, 대기열 1,000(2분). annotations 는 한국어 + 어디를 볼지.
+        Alertmanager(prom/alertmanager:v0.35.1, 0C/1H, monitoring 프로필, 127.0.0.1:9093, 볼륨 alertmanager-data): 수신자 screen-only(보낼 곳 없음),
+        group_by [alertname, application], 30s / 5m / 4h, 억제 = AppDown 이면 같은 앱의 warning 숨김. 메신저로 받으려면 receivers + 웹훅은 파일·환경변수(비밀값).
+        prometheus.yml rule_files(/etc/prometheus/rules/*.rules.yml — 테스트 파일 *.rules.test.yml 은 안 읽힘) + alerting(alertmanager:9093, compose 네트워크).
+        테스트: rules/coupon-rush.rules.test.yml — promtool(이미지 안) 7개 시나리오(앱 다운 pending → firing → 해제·mcp-server 제외, 5xx 높음 / 요청 적으면 안 뜸, p95 1.95s,
+        발행 실패 즉시·5분 뒤 해제, 예산 90%, 채팅 대기열), annotations 문구까지 비교. 실행 명령은 README 2-5. 문법 검사 promtool check rules, amtool check-config.
+        실제 확인: 꺼 둔 llm-service → AppDown firing → Alertmanager 도착(한국어 요약), web-chat-service 를 끄면 80초 뒤 도착(수집 최대 15초 + for 1분 + 계산),
+        다시 켜면 37초 뒤 양쪽에서 해제. 메모: 로컬은 bootRun 안 한 앱이 늘 AppDown 으로 뜬다(정상). 클러스터(10-5)에서는 mcp-server 제외를 풀 것
+        업무 알림 재현: llm-service 를 끈 채 자연어 검색 4번(POST /api/coupons/search, 공개) → 15초 뒤 TIMEOUT 4 → 58초 뒤 LlmTimeoutsFrequent firing.
+        건수 요약은 {{ printf `%.0f` $value }} — increase() 가 구간 끝을 추정해 "4.035건"처럼 나와서. 템플릿 안 따옴표는 백틱(YAML 큰따옴표와 충돌)
   - [ ] 10-5) (나중) 로컬 Kubernetes → AWS에 올리기
   - 미정: 처음부터 로컬 Kubernetes에서 할지 (제안은 compose 먼저)
 - [ ] 11. 관리형으로 옮기기 (마지막) — 배포·배치·모니터링이 끝난 뒤

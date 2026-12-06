@@ -216,7 +216,7 @@ cd backend
 - 접속 계정은 `coupon_batch` — 발급 표는 읽기만, 통계 표만 쓸 수 있습니다.
 - 화면: 관리자로 로그인 → 끝난 이벤트 상세의 **[결과 통계 보기 (관리자)]** → `/admin/events/{id}/stats` (요약·시간대별 발급 그래프·실패 사유). 집계 전이면 안내만 나옵니다.
 
-### 2-5. (선택) 모니터링: Prometheus + Grafana (10단계)
+### 2-5. (선택) 모니터링: Prometheus + Grafana + 알림 (10단계)
 
 bootRun으로 띄운 앱들의 지표(관리 포트 9080~9083, [2](#2-백엔드-spring-boot-8080)의 포트 표)를 모아 그래프로 봅니다. 볼 때만 켭니다.
 
@@ -238,11 +238,18 @@ docker compose --profile monitoring up -d     # 끄기: docker compose --profile
   연결 거절(티켓 만료 등), 대화 저장(성공·실패 시도·버림), 저장 대기열. 지표 이름은 `web_chat_*`, **web-chat-service 를 bootRun 으로 띄웠을 때만** 값이 있습니다.
   방(이벤트)별 숫자는 지표에 넣지 않습니다. 서버가 여러 대면 "방에 전달"이 "보냄 × 대수"가 정상입니다.
 - **Prometheus** http://localhost:9090 → Status → Targets 에서 앱마다 수집 성공(UP)/실패를 봅니다.
-- 두 화면 모두 이 PC(127.0.0.1)에서만 열립니다.
+- **알림 (10-4)**: 규칙은 `infra/monitoring/prometheus/rules/coupon-rush.rules.yml`(13개 — 앱 다운, 5xx 비율, 응답 느림, DB 커넥션 대기, 힙,
+  Kafka 발행 실패, DLT, 재고 미적재, 컨슈머 밀림, LLM 예산 80%, LLM TIMEOUT 잦음, 채팅 저장 포기·대기열).
+  Prometheus http://localhost:9090/alerts 에서 규칙별 상태(inactive / pending = 조건은 맞지만 지속 시간 전 / firing),
+  firing 은 **Alertmanager** http://localhost:9093 으로 넘어가 같은 앱·같은 문제끼리 묶입니다(Silences 로 잠시 끄기).
+  지금은 보낼 곳 없이 화면에서만 봅니다(메신저로 받으려면 `infra/monitoring/alertmanager/alertmanager.yml`의 receivers — 웹훅 주소는 비밀값).
+  로컬에서는 **bootRun 안 한 앱은 앱 다운 알림이 뜨는 게 정상**입니다(1분 뒤). mcp-server는 늘 DOWN이라 대상에서 뺐습니다.
+  규칙 테스트: `docker run --rm -v "C:devcoupon-rushinframonitoringprometheusules:/rules:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /rules/coupon-rush.rules.test.yml`
+- 세 화면 모두 이 PC(127.0.0.1)에서만 열립니다.
 - **mcp-server는 평소 DOWN이 정상**입니다(관리 포트가 127.0.0.1에만 열려 컨테이너에서 닿지 않음). 지표를 보려면 `.\gradlew :mcp-server:bootRun --args="--management.server.address=0.0.0.0"`.
   llm-service도 컨테이너(llm 프로필)로 띄우면 수집되지 않고, bootRun일 때만 됩니다.
 - 대시보드는 `infra/monitoring/grafana/dashboards/*.json` 파일이 기준입니다. 화면에서 고쳤다면 대시보드 Export → JSON을 그 파일에 옮겨 커밋하세요(30초 안에 다시 읽음).
-- 수집 대상·주기를 바꾸면 `infra/monitoring/prometheus/prometheus.yml` 수정 후 `curl.exe -X POST http://localhost:9090/-/reload`.
+- 수집 대상·주기·알림 규칙을 바꾸면 파일 수정 후 `curl.exe -X POST http://localhost:9090/-/reload`(Alertmanager 설정은 `curl.exe -X POST http://localhost:9093/-/reload`).
 
 ### 3. 프론트엔드: Vite (5173)
 

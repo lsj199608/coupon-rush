@@ -10,7 +10,17 @@
 global:
   scrape_interval: 15s       # 15초마다 긁는다. 짧을수록 그래프가 촘촘하지만 저장량·앱 부하가 는다 (15~30초가 흔함)
   scrape_timeout: 5s         # 한 번 긁는 데 이 시간을 넘기면 그 회차는 실패(up = 0)로 기록
-  evaluation_interval: 15s   # 알림 규칙을 계산하는 주기 (규칙은 10-4에서)
+  evaluation_interval: 15s   # 알림 규칙을 계산하는 주기
+
+# 10-4 알림 규칙: 이 폴더의 규칙을 15초마다 계산 → 조건이 for 시간 넘게 계속되면 firing → 아래 Alertmanager 로 넘긴다.
+# 규칙 테스트 파일(*.test.yml)은 promtool 전용이라 이름 규칙으로 뺀다 (*.rules.yml 만 읽음)
+rule_files:
+  - /etc/prometheus/rules/*.rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]   # 같은 compose 네트워크 안의 서비스 이름 (이 PC 가 아니라 컨테이너끼리)
 
 scrape_configs:
   # 우리 앱 4개. job 이름은 대시보드 쿼리가 쓴다 (up{job="spring-apps"})

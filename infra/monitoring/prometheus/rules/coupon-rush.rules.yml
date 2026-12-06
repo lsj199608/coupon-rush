@@ -1,0 +1,161 @@
+# 알림 규칙 (10-4) — "사람이 대시보드를 안 보고 있어도 Prometheus 가 스스로 문제를 알아채게"
+#
+# 읽는 법:
+#   expr   = 이 PromQL 결과가 나오면(줄이 하나라도 있으면) 조건 성립
+#   for    = 조건이 이 시간 넘게 "계속" 성립해야 알림을 보낸다(firing). 그 전에는 pending.
+#            잠깐 튀었다 돌아오는 것까지 알리면 사람이 알림을 무시하게 된다 — 그래서 대부분 몇 분을 둔다
+#   labels.severity  = critical(사용자가 지금 실패를 겪음) / warning(곧 문제가 되거나 사람이 볼 일)
+#   annotations      = 알림에 붙는 설명. {{ $labels.x }} 는 그 줄의 라벨 값, {{ $value }} 는 expr 값
+#
+# 확인: http://localhost:9090/alerts (규칙별 inactive / pending / firing) → firing 이면 Alertmanager http://localhost:9093
+# 테스트: coupon-rush.rules.test.yml (promtool — 가짜 숫자 흐름을 넣고 "몇 분 뒤 이 알림이 떠야 한다"를 검사)
+# 규칙을 고친 뒤: curl.exe -X POST http://localhost:9090/-/reload (재시작 없이 다시 읽음)
+
+groups:
+  # ───────────────────────── 서버 상태 (모든 앱 공통 — Spring 이 자동으로 내는 지표) ─────────────────────────
+  - name: coupon-rush-apps
+    rules:
+      - alert: AppDown
+        # mcp-server 는 로컬에서 관리 포트가 127.0.0.1 에만 열려 컨테이너(Prometheus)가 못 긁는다 → 평소 DOWN 이 정상이라 뺀다 (2026-12-06 결정).
+        # 클러스터(10-5)에서는 닿으므로 그때 이 조건을 뺀다. 다른 앱은 bootRun 을 안 했으면 그대로 뜬다 — "꺼져 있다"는 사실이 맞으므로
+        expr: up{job="spring-apps", application!="mcp-server"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.application }} 에서 지표를 가져오지 못함 (꺼졌거나 응답 없음)"
+          description: "1분 넘게 관리 포트({{ $labels.instance }}) 수집 실패. 로컬이면 bootRun 을 안 했을 수 있다. Prometheus → Status → Targets 에 실패 이유가 있다."
+
+      - alert: HighHttp5xxRate
+        # 5xx 비율이 5% 넘음. 단 초당 요청이 0.1건 이상일 때만 — 요청 1건 중 1건 실패(100%) 같은 적은 표본의 오판을 막는다.
+        # /actuator 는 빼고(지표 수집 자체) 앱마다 따로 본다
+        expr: |
+          (
+            sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*", status=~"5.."}[5m]))
+            /
+            sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m]))
+          ) > 0.05
+          and on (application)
+          sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.application }} 5xx 비율 {{ $value | humanizePercentage }}"
+          description: "최근 5분 응답 중 서버 오류(5xx)가 5% 넘게 5분 계속됨. 대시보드 '서비스 개요' 의 URL·상태 코드별 요청 수 표에서 어느 URL 인지 본다."
+
+      - alert: SlowResponses
+        # p95(100건 중 95번째로 느린 응답) 1초 넘음. 히스토그램 버킷(10-2 percentiles-histogram)이 있어야 계산된다. 요청이 적을 땐 보지 않는다
+        expr: |
+          histogram_quantile(0.95, sum by (application, le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*"}[5m]))) > 1
+          and on (application)
+          sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }} 응답 p95 {{ $value | humanizeDuration }}"
+          description: "응답 시간 p95 가 1초 넘게 10분 계속됨. 'URL별 응답 시간 p95' 패널에서 느린 URL 을 찾는다. DB 커넥션 대기·GC 도 함께 본다."
+
+      - alert: DbConnectionPending
+        # 커넥션 풀이 다 차서 커넥션을 기다리는 요청이 있음 → 응답이 느려지고, connection-timeout 을 넘기면 실패한다
+        expr: sum by (application) (hikaricp_connections_pending) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }} DB 커넥션 대기 {{ $value }}개"
+          description: "커넥션을 못 얻고 기다리는 요청이 2분 넘게 있음. 느린 쿼리·긴 트랜잭션, 또는 풀 크기 부족."
+
+      - alert: HeapAlmostFull
+        # 힙 사용 / 힙 최대. 최대가 -1(제한 없음)로 나오는 영역(G1 의 Eden 등)은 빼고 나눈다.
+        # 힙은 GC 직전에 높았다 내려가는 게 정상이라 10분 계속일 때만
+        expr: |
+          sum by (application) (jvm_memory_used_bytes{area="heap"})
+          / sum by (application) (jvm_memory_max_bytes{area="heap"} > 0) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }} 힙 사용 {{ $value | humanizePercentage }}"
+          description: "힙이 90% 넘게 10분 계속 — GC 가 계속 돌거나 곧 OutOfMemoryError. 메모리 누수·최대 힙(MaxRAMPercentage) 확인."
+
+  # ───────────────────────── 발급 (10-3a 업무 지표) ─────────────────────────
+  # "바로" 알리는 규칙은 increase(…[5m]) > 0 — 일이 한 번이라도 있으면 5분 동안 firing 이었다가 저절로 풀린다(resolved)
+  - name: coupon-rush-issue
+    rules:
+      - alert: IssuePublishFailed
+        expr: sum(increase(coupon_issue_publish_failures_total[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "쿠폰 발급 Kafka 발행 실패 {{ printf `%.0f` $value }}건 (최근 5분)"
+          description: "판정은 통과했는데 Kafka 에 넣지 못해 재고를 되돌리고 사용자에게 503 을 줬다. Kafka 브로커 상태를 확인한다."
+
+      - alert: IssueSentToDlt
+        expr: sum(increase(coupon_issue_consumer_dlt_published_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "발급 메시지 DLT 행 {{ printf `%.0f` $value }}건 (최근 5분)"
+          description: "컨슈머가 재시도를 다 써서 coupon-issue-requests.DLT 로 보냄 → FAILED(RETRY_EXHAUSTED) + 재고 보상. 대개 DB 장애. coupon-api 로그와 DLT 메시지 헤더(예외)를 본다."
+
+      - alert: IssueStockNotReady
+        expr: sum(increase(coupon_issue_decisions_total{result="not_ready"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis 재고 미적재로 발급 거절 {{ printf `%.0f` $value }}건 (최근 5분)"
+          description: "Redis 에 이벤트 재고가 없어 503 STOCK_NOT_READY. Redis 데이터 유실·적재 실패 — POST /api/admin/coupons/{id}/stock/sync 로 다시 적재."
+
+      - alert: KafkaConsumerLagHigh
+        # 아직 처리 안 된 메시지가 1,000건 넘게 5분 — 오픈 순간 잠깐 쌓였다 빠지는 건 정상이라 for 를 둔다
+        expr: max by (application, topic) (kafka_consumer_fetch_manager_records_lag) > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }} 컨슈머 밀림: {{ $labels.topic }} {{ $value | humanize }}건"
+          description: "Kafka 컨슈머가 5분 넘게 따라잡지 못함. 컨슈머 오류(재시도 중)·DB 느림·파티션 쏠림. 발급이면 DB 반영이 늦어져 폴링 화면이 오래 PENDING."
+
+  # ───────────────────────── LLM·검색 (10-3b) ─────────────────────────
+  - name: coupon-rush-llm
+    rules:
+      - alert: LlmBudgetNearlyExhausted
+        # 오늘(한국 날짜) 쓴 토큰 / 하루 예산. 100% 가 되면 AI 기능이 접수부터 거절된다(검색은 키워드로 대체)
+        expr: max(llm_budget_used_tokens) / max(llm_budget_daily_tokens) > 0.8
+        labels:
+          severity: warning
+        annotations:
+          summary: "오늘 LLM 토큰 예산 {{ $value | humanizePercentage }} 사용"
+          description: "예산(LLM_DAILY_TOKEN_BUDGET)을 다 쓰면 문구 추천·챗봇이 거절되고 검색은 키워드 검색으로 대체된다. 한국 시각 0시에 새로 시작."
+
+      - alert: LlmTimeoutsFrequent
+        # 10분에 TIMEOUT 3건 넘음 = llm-service 가 꺼졌거나 Kafka 요청을 못 받는 중일 가능성이 크다
+        # (건수는 printf 로 반올림 — increase() 는 구간 끝을 추정해서 4.035 처럼 소수가 나온다)
+        expr: sum(increase(llm_requests_finished_total{reason="TIMEOUT"}[10m])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "LLM 요청 TIMEOUT {{ printf `%.0f` $value }}건 (최근 10분)"
+          description: "결과가 마감 안에 오지 않음. llm-service 가 떠 있는지(AppDown), llm-requests 컨슈머 lag, 실제 LLM 응답 시간(LLM 호출 시간 p95)을 본다."
+
+  # ───────────────────────── 채팅 (10-3c) ─────────────────────────
+  - name: coupon-rush-web-chat
+    rules:
+      - alert: WebChatHistoryDropped
+        expr: sum(increase(web_chat_history_dropped_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "채팅 메시지 {{ printf `%.0f` $value }}건 저장 포기 (최근 5분)"
+          description: "대화는 나갔지만 지난 대화에 남지 않는다. queue_full = 대기열 가득, gave_up = DB 재시도 소진. web_chat 데이터베이스 상태를 본다."
+
+      - alert: WebChatHistoryBacklog
+        expr: sum(web_chat_history_queue_size) > 1000
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "채팅 저장 대기열 {{ $value | humanize }}건"
+          description: "평소 0 근처(0.2초마다 비움)인데 2분 넘게 쌓임 — DB 가 느리거나 죽었다. 10,000 이 차면 저장을 포기하기 시작한다."

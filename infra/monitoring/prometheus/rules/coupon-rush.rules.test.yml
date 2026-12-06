@@ -1,0 +1,161 @@
+# 알림 규칙 단위 테스트 (10-4) — 앱을 띄우지 않고 "이런 숫자가 이렇게 흐르면 몇 분 뒤 이 알림이 떠야 한다"를 검사한다.
+#
+# 실행 (Prometheus 이미지 안의 promtool):
+#   docker run --rm -v "C:\dev\coupon-rush\infra\monitoring\prometheus\rules:/rules:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /rules/coupon-rush.rules.test.yml
+#
+# 읽는 법:
+#   input_series.values = interval(여기선 1분)마다의 값. '0+60x15' = 0 에서 시작해 1분마다 +60, 15번 (카운터 흉내), '1x4' = 1 을 5번
+#   eval_time = 그 시각에 규칙을 계산해서 exp_alerts 와 "정확히" 같은지 (없으면 [] = 알림이 없어야 함)
+#   pending(for 시간이 아직 안 지남)은 알림으로 치지 않는다 — firing 만 나온다
+#   exp_annotations 는 템플릿({{ $labels.x }}, {{ $value }})이 실제로 바뀐 결과와 비교 → 설명 문구가 깨지지 않았는지도 함께 검사
+
+rule_files:
+  - coupon-rush.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ── AppDown: 1분 넘게 꺼져야 뜨고, 다시 켜지면 풀린다. mcp-server 는 로컬에서 늘 DOWN 이라 대상이 아니다 ──
+  - interval: 1m
+    input_series:
+      - series: 'up{job="spring-apps", application="coupon-api", instance="host.docker.internal:9080"}'
+        values: '1 1 0 0 0 1'            # 2분에 꺼지고 5분에 다시 켜짐
+      - series: 'up{job="spring-apps", application="mcp-server", instance="host.docker.internal:9082"}'
+        values: '0 0 0 0 0 0'            # 처음부터 계속 DOWN
+    alert_rule_test:
+      - eval_time: 2m                    # 막 꺼짐 → pending (아직 1분 안 됨)
+        alertname: AppDown
+        exp_alerts: []
+      - eval_time: 3m                    # 1분 계속 → firing. mcp-server 는 없다
+        alertname: AppDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: spring-apps
+              application: coupon-api
+              instance: host.docker.internal:9080
+            exp_annotations:
+              summary: "coupon-api 에서 지표를 가져오지 못함 (꺼졌거나 응답 없음)"
+              description: "1분 넘게 관리 포트(host.docker.internal:9080) 수집 실패. 로컬이면 bootRun 을 안 했을 수 있다. Prometheus → Status → Targets 에 실패 이유가 있다."
+      - eval_time: 5m                    # 다시 켜짐 → 풀림
+        alertname: AppDown
+        exp_alerts: []
+
+  # ── HighHttp5xxRate: 초당 1.1건 중 0.1건이 500 (약 9%) → 5분 뒤 firing ──
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="coupon-api", uri="/api/coupons", status="200"}'
+        values: '0+60x15'                # 초당 1건
+      - series: 'http_server_requests_seconds_count{application="coupon-api", uri="/api/coupons/{couponId}/issue", status="500"}'
+        values: '0+6x15'                 # 초당 0.1건
+    alert_rule_test:
+      - eval_time: 4m                    # 조건은 성립했지만 5분이 안 됨 → pending
+        alertname: HighHttp5xxRate
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: HighHttp5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              application: coupon-api
+            exp_annotations:
+              summary: "coupon-api 5xx 비율 9.091%"
+              description: "최근 5분 응답 중 서버 오류(5xx)가 5% 넘게 5분 계속됨. 대시보드 '서비스 개요' 의 URL·상태 코드별 요청 수 표에서 어느 URL 인지 본다."
+
+  # ── HighHttp5xxRate: 비율은 50% 지만 요청이 너무 적으면(분당 2건) 알리지 않는다 ──
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="coupon-api", uri="/api/coupons", status="200"}'
+        values: '0+1x15'
+      - series: 'http_server_requests_seconds_count{application="coupon-api", uri="/api/coupons", status="500"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HighHttp5xxRate
+        exp_alerts: []
+
+  # ── SlowResponses: 모든 요청이 1~2초 구간 → p95 = 1.95초, 10분 계속되면 firing ──
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_bucket{application="web-chat-service", uri="/api/web-chat/rooms/{eventId}/messages", le="0.5"}'
+        values: '0x20'
+      - series: 'http_server_requests_seconds_bucket{application="web-chat-service", uri="/api/web-chat/rooms/{eventId}/messages", le="1.0"}'
+        values: '0x20'
+      - series: 'http_server_requests_seconds_bucket{application="web-chat-service", uri="/api/web-chat/rooms/{eventId}/messages", le="2.0"}'
+        values: '0+60x20'
+      - series: 'http_server_requests_seconds_bucket{application="web-chat-service", uri="/api/web-chat/rooms/{eventId}/messages", le="+Inf"}'
+        values: '0+60x20'
+      - series: 'http_server_requests_seconds_count{application="web-chat-service", uri="/api/web-chat/rooms/{eventId}/messages", status="200"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 8m                    # 느리지만 아직 10분이 안 됨
+        alertname: SlowResponses
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SlowResponses
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              application: web-chat-service
+            exp_annotations:
+              summary: "web-chat-service 응답 p95 1.95s"
+              description: "응답 시간 p95 가 1초 넘게 10분 계속됨. 'URL별 응답 시간 p95' 패널에서 느린 URL 을 찾는다. DB 커넥션 대기·GC 도 함께 본다."
+
+  # ── IssuePublishFailed: 한 건이라도 생기면 바로(for 없음), 5분 지나면 저절로 풀린다 ──
+  - interval: 1m
+    input_series:
+      - series: 'coupon_issue_publish_failures_total{application="coupon-api"}'
+        values: '0 0 0 1 1 1 1 1 1 1 1 1 1 1'   # 3분에 1건
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: IssuePublishFailed
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: IssuePublishFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "쿠폰 발급 Kafka 발행 실패 1건 (최근 5분)"
+              description: "판정은 통과했는데 Kafka 에 넣지 못해 재고를 되돌리고 사용자에게 503 을 줬다. Kafka 브로커 상태를 확인한다."
+      - eval_time: 13m                   # 마지막 실패에서 5분 넘게 지남 → 풀림
+        alertname: IssuePublishFailed
+        exp_alerts: []
+
+  # ── LlmBudgetNearlyExhausted: 50,000 중 45,000 (90%) ──
+  - interval: 1m
+    input_series:
+      - series: 'llm_budget_used_tokens{application="llm-service"}'
+        values: '30000 45000'
+      - series: 'llm_budget_daily_tokens{application="llm-service"}'
+        values: '50000 50000'
+    alert_rule_test:
+      - eval_time: 0m                    # 60% → 아직
+        alertname: LlmBudgetNearlyExhausted
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: LlmBudgetNearlyExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "오늘 LLM 토큰 예산 90% 사용"
+              description: "예산(LLM_DAILY_TOKEN_BUDGET)을 다 쓰면 문구 추천·챗봇이 거절되고 검색은 키워드 검색으로 대체된다. 한국 시각 0시에 새로 시작."
+
+  # ── WebChatHistoryBacklog: 대기열이 1,500 으로 2분 넘게 쌓임 ──
+  - interval: 1m
+    input_series:
+      - series: 'web_chat_history_queue_size{application="web-chat-service"}'
+        values: '0 1500 1500 1500 1500'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: WebChatHistoryBacklog
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: WebChatHistoryBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "채팅 저장 대기열 1.5k건"
+              description: "평소 0 근처(0.2초마다 비움)인데 2분 넘게 쌓임 — DB 가 느리거나 죽었다. 10,000 이 차면 저장을 포기하기 시작한다."

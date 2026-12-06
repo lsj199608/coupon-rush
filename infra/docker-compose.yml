@@ -119,10 +119,27 @@ services:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro           # 10-4 알림 규칙 (*.rules.yml)
       - prometheus-data:/prometheus
     # 컨테이너에서 이 PC(bootRun 앱)를 부르는 이름. Docker Desktop(Windows·Mac)은 원래 있고, 리눅스 Docker 에서도 같게 하려고 적는다
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # 10-4 알림 전달: Prometheus 가 firing 으로 넘긴 알림을 묶고(같은 앱·같은 문제는 하나) 보낼 곳으로 보낸다.
+  # 지금은 보낼 곳 없이 화면(http://localhost:9093)에서만 본다 — 설정 monitoring/alertmanager/alertmanager.yml
+  alertmanager:
+    profiles: ["monitoring"]
+    image: prom/alertmanager:v0.35.1
+    container_name: coupon-rush-alertmanager
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager   # 잠시 끄기(silence)·보낸 기록 — 컨테이너를 다시 만들어도 남게 볼륨에
+    ports:
+      - "127.0.0.1:9093:9093"          # Prometheus·Grafana 와 같이 이 PC 에서만
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
     restart: unless-stopped
 
   # 그래프 화면: Prometheus 에 물어 대시보드를 그린다. 데이터 소스·대시보드는 git 의 파일에서 기동 때 자동으로 올라온다
@@ -161,3 +178,4 @@ volumes:
   kafka-data:
   prometheus-data:
   grafana-data:
+  alertmanager-data:

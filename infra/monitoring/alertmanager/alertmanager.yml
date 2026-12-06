@@ -1,0 +1,26 @@
+# Alertmanager 설정 (10-4) — Prometheus 가 "firing" 으로 넘긴 알림을 어떻게 묶고, 어디로 보낼지
+#
+# 역할 나누기: 규칙 판단(언제 문제인가)은 Prometheus(rules/*.yml), 전달(누구에게·얼마나 자주)은 여기.
+# 화면: http://localhost:9093 — 지금 울리는 알림, 묶음, 잠시 끄기(Silences: 점검 중 알림 끄기)
+#
+# 지금은 보낼 곳이 없다(2026-12-06 결정: 화면에서만 보기). 메신저로 받으려면 receivers 에 예를 들어
+#   discord_configs: [{ webhook_url_file: /etc/alertmanager/secrets/discord-webhook }]
+# 처럼 추가한다 — 웹훅 주소는 비밀값이라 이 파일(git)에 직접 쓰지 않고 파일·환경변수로 넣는다.
+
+route:
+  receiver: screen-only
+  # 같은 알림 이름 + 같은 앱이면 하나로 묶는다 (앱 4개가 동시에 죽으면 알림 4개, 같은 앱의 같은 문제는 1개)
+  group_by: [alertname, application]
+  group_wait: 30s        # 묶음의 첫 알림을 보내기 전 30초 기다림 — 같이 터지는 것들을 한 번에 보내려고
+  group_interval: 5m     # 이미 보낸 묶음에 새 알림이 더해지면 5분 뒤 다시 보냄
+  repeat_interval: 4h    # 해결 안 된 채 계속 울리면 4시간마다 다시 알림 (매 15초마다 쏟아지지 않게)
+
+receivers:
+  # 아무 데도 보내지 않는 수신자 — Alertmanager 화면과 Prometheus /alerts 에서만 본다
+  - name: screen-only
+
+# 억제: 앱이 통째로 꺼졌으면(AppDown) 그 앱의 다른 warning(느림·힙 등)은 숨긴다 — 원인은 하나인데 알림이 여러 개 쌓이지 않게
+inhibit_rules:
+  - source_matchers: [alertname = AppDown]
+    target_matchers: [severity = warning]
+    equal: [application]
