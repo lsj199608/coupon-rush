@@ -94,9 +94,70 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}           # 비어 있으면 fake 로 동작
       LLM_MODEL: ${LLM_MODEL:-claude-sonnet-5-5}
       LLM_DAILY_TOKEN_BUDGET: ${LLM_DAILY_TOKEN_BUDGET:-50000}
-    # ports 없음: 공개 API 가 없고 8081 은 컨테이너 안 헬스체크용
+    # ports 없음: 공개 API 가 없고 8081(probe)·9081(관리 포트, 10-1)은 컨테이너 안에서만 쓴다
+    restart: unless-stopped
+
+  # ── 모니터링 (10-2) ──────────────────────────────────────────────────────────────
+  # 기본 `docker compose up -d` 에는 포함되지 않고 monitoring 프로필로만 뜬다 (둘이 합쳐 메모리 수백 MB — 볼 때만 켠다):
+  #   docker compose --profile monitoring up -d        → Prometheus http://localhost:9090, Grafana http://localhost:3000
+  #   docker compose --profile monitoring stop          (끄기, 데이터는 볼륨에 남음)
+  # 수집 대상은 이 PC 에서 bootRun 으로 띄운 앱들의 관리 포트(9080~9083) — monitoring/prometheus/prometheus.yml
+  # 두 포트 모두 127.0.0.1 에만 연다: 이 PC 밖(같은 와이파이 등)에서 지표·대시보드에 접속하지 못하게.
+  #   Grafana 이미지에 고치지 못한 취약점이 있어서(2026-12-06 docker scout 4C/31H — Go 표준 라이브러리·Alpine 패키지) 더더욱 밖에 열지 않는다
+
+  # 지표 저장소: 앱을 주기적으로 긁어(pull) 시간별 숫자로 저장하고, PromQL 로 묻는 질문에 답한다
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.16.0
+    container_name: coupon-rush-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d   # 7일 지난 지표는 지운다 (로컬 공부용 — 디스크를 계속 먹지 않게)
+      - --web.enable-lifecycle             # 설정을 고친 뒤 재시작 없이 다시 읽기: curl.exe -X POST http://localhost:9090/-/reload
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    # 컨테이너에서 이 PC(bootRun 앱)를 부르는 이름. Docker Desktop(Windows·Mac)은 원래 있고, 리눅스 Docker 에서도 같게 하려고 적는다
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # 그래프 화면: Prometheus 에 물어 대시보드를 그린다. 데이터 소스·대시보드는 git 의 파일에서 기동 때 자동으로 올라온다
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:13.3.2
+    container_name: coupon-rush-grafana
+    depends_on:
+      - prometheus
+    # 관리자 비밀번호가 비어 있으면 Grafana 를 띄우지 않는다 — 비어 있으면 Grafana 가 기본값 admin/admin 으로 떠 버린다.
+    # 왜 compose 의 ${...:?} 로 막지 않나: compose 는 꺼진 프로필의 서비스까지 변수를 검사해서, 모니터링을 안 쓰는 평소
+    #   `docker compose up -d` 까지 멈춘다(2026-12-06 확인). 그래서 검사를 이 컨테이너가 시작할 때로 미룬다. /run.sh = 이미지 원래 시작 스크립트
+    entrypoint:
+      - sh
+      - -c
+      - '[ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "infra/.env 에 GRAFANA_ADMIN_PASSWORD 를 설정하세요" >&2; exit 1; }; exec /run.sh'
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # 관리자 비밀번호는 .env 에서만. 처음 만들 때(grafana-data 볼륨이 빌 때)만 적용 — 나중에 바꾸려면 화면에서 바꾸거나 볼륨을 지운다
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"            # 회원 가입 화면 끄기
+      GF_AUTH_ANONYMOUS_ENABLED: "false"         # 로그인 없이 보기 끄기
+      GF_ANALYTICS_REPORTING_ENABLED: "false"    # 사용 통계를 Grafana 회사로 보내지 않음
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"    # 새 버전 확인 요청을 밖으로 보내지 않음
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/coupon-rush-overview.json   # 로그인하면 바로 이 대시보드
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro   # 데이터 소스·대시보드 등록 규칙
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro   # 대시보드 JSON (파일이 기준)
+      - grafana-data:/var/lib/grafana                                    # 로그인 계정·화면에서 바꾼 설정
     restart: unless-stopped
 
 volumes:
   postgres-data:
   kafka-data:
+  prometheus-data:
+  grafana-data:

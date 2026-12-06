@@ -1,0 +1,17 @@
+# Grafana 데이터 소스 자동 등록 (10-2)
+# Grafana 는 기동할 때 provisioning/ 폴더를 읽어 여기 적힌 것을 만든다 → 화면에서 손으로 "Prometheus 연결"을 하지 않아도 된다.
+# 설정이 git 에 있으니 다른 PC·컨테이너를 새로 만들어도 똑같이 뜬다.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    # uid 를 고정한다 — 대시보드 JSON 의 패널들이 이 uid 로 데이터 소스를 가리킨다(이름이 아니라 uid).
+    # 바꾸면 dashboards/*.json 의 "uid": "prometheus" 도 함께 바꿔야 한다
+    uid: prometheus
+    type: prometheus
+    access: proxy                 # 브라우저가 아니라 Grafana 서버가 Prometheus 에 묻는다 (Prometheus 를 브라우저에 노출하지 않아도 됨)
+    url: http://prometheus:9090   # compose 네트워크 안의 서비스 이름
+    isDefault: true
+    editable: false               # 화면에서 고쳐도 다음 기동 때 이 파일로 돌아가므로, 헷갈리지 않게 아예 막는다
+    jsonData:
+      timeInterval: 15s           # = prometheus.yml scrape_interval. rate() 창을 고를 때 Grafana 가 이 값보다 짧게 잡지 않는다

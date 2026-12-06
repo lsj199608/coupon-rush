@@ -68,6 +68,16 @@ class ManagementPortTest {
     }
 
     @Test
+    void HTTP_요청_시간은_히스토그램_버킷으로도_나온다() throws Exception {
+        // 10-2: application.yml percentiles-histogram — 이 버킷(le 라벨)이 있어야 Grafana 에서 p95 를 계산할 수 있다
+        assertThat(get(serverPort, "/api/coupons").statusCode()).isEqualTo(200);   // 공개 목록 한 번 → 지표가 생긴다
+
+        String metrics = get(managementPort, "/actuator/prometheus").body();
+
+        assertThat(metrics).containsPattern("http_server_requests_seconds_bucket\\{[^}]*uri=\"/api/coupons\"[^}]*le=\"");
+    }
+
+    @Test
     void 관리_포트의_health_는_DB_Redis_를_포함한_전체_상태다() throws Exception {
         HttpResponse<String> response = get(managementPort, "/actuator/health");
 

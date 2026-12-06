@@ -93,5 +93,10 @@ management:
         enabled: true             # liveness·readiness 그룹 (예전엔 Kubernetes 매니페스트의 환경변수로만 켰다)
         add-additional-paths: true  # 두 그룹을 서비스 포트에도 /livez, /readyz 로 (probe 가 서비스 포트 상태를 보게)
   metrics:
+    distribution:
+      percentiles-histogram:
+        # (10-2) HTTP 요청 시간을 "구간별 개수"(히스토그램 버킷)로도 내보낸다 → Prometheus 가 p95·p99 를 계산할 수 있다.
+        #   이게 없으면 평균·최대만 나온다(평균은 몇 개의 아주 느린 요청을 숨김). 대가: URL·상태 조합마다 버킷 수십 줄이 지표에 더해진다
+        http.server.requests: true
     tags:
       application: llm-service    # 모든 지표에 붙는 공통 태그 — Grafana 에서 앱별로 나눠 본다

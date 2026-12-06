@@ -1,0 +1,39 @@
+# Prometheus 설정 (10-2) — "무엇을, 몇 초마다 긁어 갈지"
+#
+# Prometheus 는 앱에 찾아가서 지표를 가져간다(pull). 앱은 Prometheus 가 있는지도 모른다 — 꺼져 있어도 앱은 그대로 동작.
+# 대상은 이 PC 에서 bootRun 으로 띄운 앱들의 "관리 포트"(10-1, 서비스 포트 + 1000)다.
+#   Prometheus 는 컨테이너 안이라 localhost 가 자기 자신을 가리킨다 → 이 PC 는 host.docker.internal 로 찾아간다
+#   (Docker Desktop 이 만들어 주는 이름. docker-compose.yml 의 extra_hosts 로 리눅스에서도 같게)
+#
+# 확인: http://localhost:9090 → Status → Targets (앱마다 UP/DOWN 과 마지막 수집 시각·오류)
+
+global:
+  scrape_interval: 15s       # 15초마다 긁는다. 짧을수록 그래프가 촘촘하지만 저장량·앱 부하가 는다 (15~30초가 흔함)
+  scrape_timeout: 5s         # 한 번 긁는 데 이 시간을 넘기면 그 회차는 실패(up = 0)로 기록
+  evaluation_interval: 15s   # 알림 규칙을 계산하는 주기 (규칙은 10-4에서)
+
+scrape_configs:
+  # 우리 앱 4개. job 이름은 대시보드 쿼리가 쓴다 (up{job="spring-apps"})
+  - job_name: spring-apps
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # application 라벨을 대상마다 붙인다 — 앱이 지표에 직접 붙이는 application 태그(10-1)와 같은 값.
+      # 왜 또 붙이나: 앱이 꺼져 있으면 앱의 태그는 없고 Prometheus 가 만드는 up 지표만 남는다.
+      #   여기서 붙여야 "어느 앱이 DOWN 인지"가 이름으로 보인다
+      - targets: ["host.docker.internal:9080"]
+        labels: { application: coupon-api }
+      - targets: ["host.docker.internal:9081"]
+        labels: { application: llm-service }
+        # llm-service 를 compose 컨테이너(llm 프로필)로 띄우면 이 주소로는 안 닿는다(컨테이너가 포트를 열지 않음) → DOWN.
+        # 지표를 보려면 bootRun 으로 띄운다
+      - targets: ["host.docker.internal:9082"]
+        labels: { application: mcp-server }
+        # mcp-server 는 관리 포트도 127.0.0.1 에만 열린다(10-1, 이 PC 밖에서 못 쓰게) → 컨테이너에서는 안 닿아 평소엔 DOWN 이 정상.
+        # 지표를 보고 싶을 때만: .\gradlew :mcp-server:bootRun --args="--management.server.address=0.0.0.0"
+      - targets: ["host.docker.internal:9083"]
+        labels: { application: web-chat-service }
+
+  # Prometheus 자기 자신 (수집 시간·저장량 등) — 수집이 느려지면 여기서 먼저 보인다
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

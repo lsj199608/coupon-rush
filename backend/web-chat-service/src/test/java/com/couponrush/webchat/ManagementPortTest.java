@@ -40,8 +40,8 @@ class ManagementPortTest {
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body())
                 .contains("jvm_memory_used_bytes")
-                // web_chat 데이터베이스 커넥션 풀. coupon-api 와 달리 hikaricp_* 가 아니라 일반 jdbc_connections_* 이름으로,
-                // 그것도 최대·최소(max/min)만 나온다 (사용 중·유휴 개수 없음 — 원인은 10-2 대시보드 만들 때 확인)
+                // web_chat 데이터베이스 커넥션 풀. 이 테스트 환경에서는 hikaricp_* 가 안 나오고 일반 jdbc_connections_max/min 만 나온다.
+                // 실제 bootRun 에서는 hikaricp_connections_active·pending 이 정상으로 나온다(10-2 에서 확인) — 테스트 환경만의 차이라 여기선 공통 이름만 본다
                 .contains("jdbc_connections_max")
                 .contains("application=\"web-chat-service\"");
     }

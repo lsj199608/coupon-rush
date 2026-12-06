@@ -216,6 +216,24 @@ cd backend
 - 접속 계정은 `coupon_batch` — 발급 표는 읽기만, 통계 표만 쓸 수 있습니다.
 - 화면: 관리자로 로그인 → 끝난 이벤트 상세의 **[결과 통계 보기 (관리자)]** → `/admin/events/{id}/stats` (요약·시간대별 발급 그래프·실패 사유). 집계 전이면 안내만 나옵니다.
 
+### 2-5. (선택) 모니터링: Prometheus + Grafana (10단계)
+
+bootRun으로 띄운 앱들의 지표(관리 포트 9080~9083, [2](#2-백엔드-spring-boot-8080)의 포트 표)를 모아 그래프로 봅니다. 볼 때만 켭니다.
+
+```powershell
+cd infra
+docker compose --profile monitoring up -d     # 끄기: docker compose --profile monitoring stop
+```
+
+- 준비: `infra/.env`에 `GRAFANA_ADMIN_PASSWORD` ([환경변수](#환경변수) 표). 비어 있으면 Grafana 컨테이너가 뜨지 않습니다.
+- **Grafana** http://localhost:3000 — 아이디 `admin`, 비밀번호는 위 값. 로그인하면 "Coupon Rush — 서비스 개요" 대시보드가 바로 열립니다(앱 UP/DOWN·요청 수·5xx·p95·힙·GC·DB 커넥션·Kafka lag). 패널 제목 옆 ⓘ에 설명이 있습니다.
+- **Prometheus** http://localhost:9090 → Status → Targets 에서 앱마다 수집 성공(UP)/실패를 봅니다.
+- 두 화면 모두 이 PC(127.0.0.1)에서만 열립니다.
+- **mcp-server는 평소 DOWN이 정상**입니다(관리 포트가 127.0.0.1에만 열려 컨테이너에서 닿지 않음). 지표를 보려면 `.\gradlew :mcp-server:bootRun --args="--management.server.address=0.0.0.0"`.
+  llm-service도 컨테이너(llm 프로필)로 띄우면 수집되지 않고, bootRun일 때만 됩니다.
+- 대시보드는 `infra/monitoring/grafana/dashboards/*.json` 파일이 기준입니다. 화면에서 고쳤다면 대시보드 Export → JSON을 그 파일에 옮겨 커밋하세요(30초 안에 다시 읽음).
+- 수집 대상·주기를 바꾸면 `infra/monitoring/prometheus/prometheus.yml` 수정 후 `curl.exe -X POST http://localhost:9090/-/reload`.
+
 ### 3. 프론트엔드: Vite (5173)
 
 ```powershell
@@ -297,6 +315,7 @@ http://localhost:5173 에 접속합니다. 프론트엔드에는 환경변수가
 | `MCP_SERVER_URL` | `http://localhost:8082/mcp` | 챗봇(llm-service)이 도구를 부르는 mcp-server 주소 |
 | `INTERNAL_API_TOKEN` | (없음 = 꺼짐) | mcp-server → coupon-api 내부 API(`/internal/**`) 인증 값(`X-Internal-Token`). **비밀값**, coupon-api·mcp-server가 같은 값을 읽음. `MCP_SERVICE_TOKEN`과 다르게 |
 | `DUCKDNS_TOKEN` | (없음) | AWS 배포 때만. duckdns.org 로그인 화면의 token — `infra/k8s/aws-setup.ps1`이 `couponrush.duckdns.org`를 NLB IP로 갱신. **비밀값**, 앱·클러스터에는 넣지 않음 |
+| `GRAFANA_ADMIN_PASSWORD` | (없음) | 모니터링(10단계) Grafana 관리자(`admin`) 비밀번호. `--profile monitoring`일 때만 쓰고, 비어 있으면 Grafana가 뜨지 않음(기본 admin/admin 방지). 처음 만들 때만 적용 — 바꾸려면 화면에서 바꾸거나 `grafana-data` 볼륨 삭제. **비밀값** |
 
 `.env`는 기동할 때만 읽습니다. 값을 바꾸면 `bootRun`(포트·DB 값이면 `docker compose`도)을 다시 시작하세요.
 
@@ -404,6 +423,7 @@ backend/   Gradle 멀티모듈 루트
   libs/llm-contract/  두 서비스가 주고받는 Kafka 메시지 계약
   libs/web-chat-contract/  coupon-api ↔ web-chat-service 채팅 연결 티켓 계약 (Redis 키·값 모양)
 frontend/  React (src/{api, hooks, components, pages, auth, utils}), Dockerfile + nginx/ (이미지용 Nginx 설정)
-infra/     docker-compose.yml, .env.example, postgres/ (초기화 스크립트: pgvector, web_chat 데이터베이스, coupon_batch 계정)
+infra/     docker-compose.yml, .env.example, postgres/ (초기화 스크립트: pgvector, web_chat 데이터베이스, coupon_batch 계정),
+           monitoring/ (Prometheus 수집 설정, Grafana 데이터 소스·대시보드 JSON — 10단계)
 docs/      동시성·Redis·Kafka 설계와 측정 기록
 ```

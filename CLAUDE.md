@@ -319,10 +319,22 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         테스트: 모듈마다 ManagementPortTest(RANDOM_PORT 실제 서버 — 관리 포트 지표·태그, 서비스 포트엔 actuator 없음, probe 200, env 안 열림).
         **테스트 메모**: @SpringBootTest는 지표 내보내기를 끈다 → @AutoConfigureObservability(tracing = false)로 켜야 /actuator/prometheus가 생김.
         없는 주소는 coupon-api에서 /error(로그인 필요)로 가 비로그인엔 401(404 아님). 고정 포트 테스트(McpToolsTest, WebChatScaleOutTest의 B)는 management.server.port=0.
-        **발견(10-2에서 볼 것)**: web-chat-service는 커넥션 풀 지표가 hikaricp_*가 아니라 jdbc_connections_max/min만 나옴(사용 중·유휴 없음), coupon-api는 hikaricp_* 정상.
+        web-chat-service 커넥션 풀 지표는 **테스트 환경에서만** jdbc_connections_max/min뿐이고, 실제 bootRun에서는 hikaricp_* 정상(10-2에서 확인).
         coupon-batch는 짧게 끝나는 프로세스라 제외(필요하면 Pushgateway 또는 실행 이력 표).
         k8s·Docker 이미지 반영은 다시 빌드할 때(다음에 클러스터를 켤 때 coupon-api·llm-service·mcp-server·web-chat-service 이미지 재빌드 + apply)
-  - [ ] 10-2) compose에 Prometheus + Grafana (호스트 bootRun 앱을 수집), 데이터 소스·대시보드는 파일로 git에 두고 기동 때 자동 적재
+  - [x] 10-2) compose에 Prometheus + Grafana (2026-12-06) — `docker compose --profile monitoring up -d`, Prometheus http://localhost:9090 / Grafana http://localhost:3000 (admin).
+        파일: infra/monitoring/prometheus/prometheus.yml(대상 = host.docker.internal:9080~9083, 15초, 보관 7일), grafana/provisioning/(데이터 소스 uid prometheus·대시보드 폴더 등록),
+        grafana/dashboards/coupon-rush-overview.json(앱 UP/DOWN·초당 요청·5xx 비율·p95·URL별 p95·힙·GC·DB 커넥션·Kafka lag, 패널마다 description에 설명). **대시보드는 JSON 파일이 기준**(화면 수정은 Export해서 옮김).
+        이미지 prom/prometheus:v3.16.0(0C/2H), grafana/grafana:13.3.2(4C/31H — Go stdlib·Alpine openssl/zlib, ubuntu판도 3C/20H) → 두 포트 모두 **127.0.0.1에만** 열고 10-5에서 재검토.
+        prometheus.yml이 대상마다 application 라벨을 붙인다(앱이 꺼지면 앱 태그가 없어 up만 남으므로). mcp-server는 관리 포트가 127.0.0.1이라 컨테이너에서 안 닿아 **평소 DOWN이 정상**
+        (볼 때만 `--args="--management.server.address=0.0.0.0"`), llm-service 컨테이너(llm 프로필)도 포트를 안 열어 DOWN — bootRun일 때만 수집.
+        새 env GRAFANA_ADMIN_PASSWORD: compose `${...:?}`는 **꺼진 프로필 서비스까지 검사해 평소 compose up을 멈춘다** → `:-` + Grafana entrypoint가 비어 있으면 종료(기본 admin/admin 방지).
+        앱 4개 application.yml에 percentiles-histogram http.server.requests(p95용 버킷, coupon-api ManagementPortTest가 검사).
+        PromQL 메모: 5xx 비율은 오류가 0번이면 분자가 없어 빈 그래프 → `(5xx or 전체 * 0) / 전체`. 라벨 값의 `.`은 `_`로 바뀐다(coupon-issue-requests_DLT).
+        Kafka lag는 컨슈머가 파티션을 받은 뒤부터 나온다(기동 직후 잠깐 없음).
+        "URL·상태 코드별 요청 수" 표 패널(increase[$__range], instant): **처음 나타난 라벨 조합의 첫 요청은 increase가 세지 않는다**(이전 값 없음 — 관리자 생성 1번이 0건).
+        `http://localhost`(포트 80)는 **클러스터 게이트웨이**라 수집 대상이 아니다 — bootRun 앱을 보려면 프론트 http://localhost:5173. 클러스터 수집은 10-5.
+        Grafana 취약점은 A(공식 이미지 그대로, 127.0.0.1에만)로 결정 2026-12-06 — Go 쪽(Critical 3)은 Grafana 새 빌드, Alpine 쪽(zlib 등)은 apk upgrade로 고칠 수 있음 실제 확인: 앱 3개 bootRun + 요청 → 모든 패널 쿼리에 값, Grafana API로 데이터 소스 OK·패널 9개·익명 401
   - [ ] 10-3) 업무 지표: 발급 결과별 건수, Kafka 컨슈머 랙, LLM 토큰·요청 결과, 채팅 연결 수 → 프로젝트 대시보드
   - [ ] 10-4) 알림 규칙 (오류율, 랙 증가, 앱 다운)
   - [ ] 10-5) (나중) 로컬 Kubernetes → AWS에 올리기

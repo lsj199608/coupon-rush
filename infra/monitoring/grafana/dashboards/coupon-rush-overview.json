@@ -1,0 +1,193 @@
+{
+  "uid": "coupon-rush-overview",
+  "title": "Coupon Rush — 서비스 개요",
+  "description": "10-2 첫 대시보드: 앱 4개의 생존·HTTP·JVM·DB·Kafka. 업무 지표(발급 결과, LLM 토큰, 채팅 연결)는 10-3에서. 파일 infra/monitoring/grafana/dashboards/coupon-rush-overview.json 이 기준 — 화면에서 고쳤다면 Export → JSON 으로 이 파일에 옮겨 커밋한다.",
+  "tags": ["coupon-rush"],
+  "timezone": "browser",
+  "refresh": "15s",
+  "time": { "from": "now-30m", "to": "now" },
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "application",
+        "label": "앱",
+        "description": "보고 싶은 앱만 고른다. 목록은 Prometheus 수집 대상(prometheus.yml)의 application 라벨에서 온다",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": { "query": "label_values(up{job=\"spring-apps\"}, application)", "refId": "app" },
+        "definition": "label_values(up{job=\"spring-apps\"}, application)",
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "current": { "text": "All", "value": "$__all" },
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row", "title": "앱 상태", "collapsed": false,
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 1 }, "id": 100, "panels": []
+    },
+    {
+      "id": 1, "type": "stat", "title": "앱 살아 있음 (UP/DOWN)",
+      "description": "Prometheus 가 15초마다 관리 포트(/actuator/prometheus)를 긁는 데 성공했는지(up). DOWN = 앱이 꺼졌거나 관리 포트에 닿지 않음. mcp-server 는 관리 포트가 127.0.0.1 에만 열려서 평소 DOWN 이 정상(prometheus.yml 주석 참고).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 1, "w": 24, "h": 4 },
+      "targets": [
+        { "refId": "A", "expr": "up{job=\"spring-apps\", application=~\"$application\"}", "legendFormat": "{{application}}", "instant": true }
+      ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "orientation": "horizontal" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 1 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row", "title": "HTTP (서비스 포트로 들어온 요청 — 관리 포트 /actuator 요청은 뺌)", "collapsed": false,
+      "gridPos": { "x": 0, "y": 5, "w": 24, "h": 1 }, "id": 101, "panels": []
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "초당 요청 수",
+      "description": "rate(요청 수[구간]) = 최근 구간 동안 초당 평균 요청 수. http_server_requests 는 Spring 이 자동으로 센다(10-1).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 6, "w": 8, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (application) (rate(http_server_requests_seconds_count{application=~\"$application\", uri!~\"/actuator.*\"}[$__rate_interval]))", "legendFormat": "{{application}}" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0 }, "overrides": [] }
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "5xx 비율",
+      "description": "서버 오류(5xx) 응답 수 ÷ 전체 응답 수. 4xx(소진·이미 발급·로그인 필요 등)는 정상 거절이라 넣지 않는다. 오류가 한 번도 없으면 분자 지표가 아예 없어서 'or 전체 × 0' 으로 0 을 채운다(안 그러면 빈 그래프). 요청 자체가 없으면 빈칸.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 8, "y": 6, "w": 8, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "(sum by (application) (rate(http_server_requests_seconds_count{application=~\"$application\", uri!~\"/actuator.*\", status=~\"5..\"}[$__rate_interval])) or sum by (application) (rate(http_server_requests_seconds_count{application=~\"$application\", uri!~\"/actuator.*\"}[$__rate_interval])) * 0) / sum by (application) (rate(http_server_requests_seconds_count{application=~\"$application\", uri!~\"/actuator.*\"}[$__rate_interval]))", "legendFormat": "{{application}}" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit", "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.01 } ] },
+          "custom": { "thresholdsStyle": { "mode": "line" } }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "응답 시간 p95",
+      "description": "요청 100개 중 95번째로 느린 응답 시간. 평균은 몇 개의 아주 느린 요청을 숨기므로 꼬리(p95·p99)를 본다. 앱이 시간 구간별 개수(히스토그램 버킷)를 내보내야 계산된다 — application.yml percentiles-histogram (10-2).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 16, "y": 6, "w": 8, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.95, sum by (application, le) (rate(http_server_requests_seconds_bucket{application=~\"$application\", uri!~\"/actuator.*\"}[$__rate_interval])))", "legendFormat": "{{application}}" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] }
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "URL별 응답 시간 p95 (느린 10개)",
+      "description": "어느 API 가 느린지. uri 는 경로 틀(/api/coupons/{id})로 묶여 있어 ID 마다 줄이 생기지 않는다. 요청이 적은 URL 은 값이 들쭉날쭉하다.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 14, "w": 24, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "topk(10, histogram_quantile(0.95, sum by (application, uri, le) (rate(http_server_requests_seconds_bucket{application=~\"$application\", uri!~\"/actuator.*\"}[$__rate_interval]))))", "legendFormat": "{{application}} {{uri}}" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["max", "lastNotNull"] } }
+    },
+    {
+      "id": 10, "type": "table", "title": "URL·상태 코드별 요청 수 (화면 위 시간 범위 동안)",
+      "description": "오른쪽 위 시간 범위(예: Last 30 minutes) 동안 들어온 요청을 앱·메서드·URL·상태 코드별로 센다. 발급 POST 는 202 = 접수(Redis 판정 통과), 409 = 소진·이미 발급, 400 = 기간 아님 — 최종 발급 성공·실패(COMPLETED/FAILED)는 컨슈머가 나중에 정하므로 여기 없다(10-3 업무 지표). increase() 는 수집 간격 사이를 어림해 소수가 나올 수 있어 반올림해서 보여 준다. 주의: 앱이 켜진 뒤 그 URL·상태 조합이 '처음' 나온 요청은 비교할 이전 값이 없어 세지 않는다(예: 관리자 이벤트 생성 1번 → 0건). 정확한 누적은 Explore 에서 increase 대신 지표 이름만 조회. 열 제목을 누르면 정렬.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 22, "w": 24, "h": 9 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (application, method, uri, status) (increase(http_server_requests_seconds_count{application=~\"$application\", uri!~\"/actuator.*\"}[$__range]))", "format": "table", "instant": true }
+      ],
+      "transformations": [
+        { "id": "organize", "options": {
+            "excludeByName": { "Time": true },
+            "indexByName": { "application": 0, "method": 1, "uri": 2, "status": 3, "Value": 4 },
+            "renameByName": { "application": "앱", "method": "메서드", "uri": "URL", "status": "상태 코드", "Value": "건수" }
+        } }
+      ],
+      "options": { "showHeader": true, "sortBy": [ { "displayName": "건수", "desc": true } ] },
+      "fieldConfig": {
+        "defaults": { "decimals": 0, "custom": { "align": "auto" } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "상태 코드" }, "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } },
+              { "id": "mappings", "value": [
+                  { "type": "regex", "options": { "pattern": "^2", "result": { "color": "green" } } },
+                  { "type": "regex", "options": { "pattern": "^4", "result": { "color": "orange" } } },
+                  { "type": "regex", "options": { "pattern": "^5", "result": { "color": "red" } } }
+              ] }
+          ] },
+          { "matcher": { "id": "byName", "options": "건수" }, "properties": [ { "id": "custom.width", "value": 100 } ] }
+        ]
+      }
+    },
+    {
+      "type": "row", "title": "JVM", "collapsed": false,
+      "gridPos": { "x": 0, "y": 31, "w": 24, "h": 1 }, "id": 102, "panels": []
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "힙 메모리 사용량",
+      "description": "자바 객체가 사는 메모리(heap). 톱니 모양(올라가다 GC 때 뚝 떨어짐)이 정상. 바닥이 계속 올라가면 메모리 누수를 의심한다. 점선 = 최대(Kubernetes 에선 컨테이너 상한의 75%, 8-3 MaxRAMPercentage).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 32, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (application) (jvm_memory_used_bytes{application=~\"$application\", area=\"heap\"})", "legendFormat": "{{application}} 사용" },
+        { "refId": "B", "expr": "sum by (application) (jvm_memory_max_bytes{application=~\"$application\", area=\"heap\"})", "legendFormat": "{{application}} 최대" }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "bytes", "min": 0 },
+        "overrides": [
+          { "matcher": { "id": "byFrameRefID", "options": "B" }, "properties": [ { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 10] } } ] }
+        ]
+      }
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "GC 로 멈춘 시간 비율",
+      "description": "1초 중 GC(쓰레기 수거) 때문에 멈춘 시간의 비율. 몇 % 를 넘기 시작하면 힙이 모자라거나 객체를 너무 많이 만드는 것.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 32, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (application) (rate(jvm_gc_pause_seconds_sum{application=~\"$application\"}[$__rate_interval]))", "legendFormat": "{{application}}" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "row", "title": "DB · Kafka", "collapsed": false,
+      "gridPos": { "x": 0, "y": 40, "w": 24, "h": 1 }, "id": 103, "panels": []
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "DB 커넥션 (사용 중 / 대기)",
+      "description": "커넥션 풀(Hikari)에서 지금 쓰는 커넥션 수와, 빈 커넥션이 없어 기다리는 요청 수. 대기가 0 보다 크면 풀이 모자라거나 쿼리가 오래 쥐고 있다(3단계의 커넥션 풀 점유). DB 를 쓰는 앱은 coupon-api 와 web-chat-service 둘뿐.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 41, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (application) (hikaricp_connections_active{application=~\"$application\"})", "legendFormat": "{{application}} 사용 중" },
+        { "refId": "B", "expr": "sum by (application) (hikaricp_connections_pending{application=~\"$application\"})", "legendFormat": "{{application}} 대기" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "decimals": 0 }, "overrides": [] }
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "Kafka 컨슈머 밀린 메시지 (lag)",
+      "description": "토픽에 쌓였지만 아직 처리하지 못한 메시지 수(파티션 합). 발급 몰림 때 잠깐 오르는 건 정상(5단계: 응답은 빠르고 DB 반영은 뒤따라감). 계속 오르기만 하면 컨슈머가 따라가지 못하는 것. 컨슈머 쪽 클라이언트가 보고하는 값이라 앱이 꺼지면 사라진다.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 41, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (application, topic) (kafka_consumer_fetch_manager_records_lag{application=~\"$application\"})", "legendFormat": "{{application}} {{topic}}" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "decimals": 0 }, "overrides": [] }
+    }
+  ]
+}
