@@ -234,6 +234,9 @@ docker compose --profile monitoring up -d     # 끄기: docker compose --profile
   접수 거절(한도·예산), 끝난 상태(TIMEOUT 등), llm-service 처리 결과(캐시 포함), 토큰(분당), 호출 시간 p95, 늦게 와서 버린 결과, 챗봇 도구 호출.
   지표 이름은 `llm_*`·`event_search_*`. llm-service 쪽 패널(토큰·예산·처리 결과·도구)은 **llm-service 를 bootRun 으로 띄웠을 때만** 값이 있습니다.
   fake 제공자의 토큰은 글자 수로 흉내 낸 값입니다.
+  맨 아래 **채팅** 구역(10-3c): 지금 열린 연결(회원·비로그인), 초당 메시지(보냄 vs 방에 전달), 보내기 거절(도배 한도·내용·Redis 장애),
+  연결 거절(티켓 만료 등), 대화 저장(성공·실패 시도·버림), 저장 대기열. 지표 이름은 `web_chat_*`, **web-chat-service 를 bootRun 으로 띄웠을 때만** 값이 있습니다.
+  방(이벤트)별 숫자는 지표에 넣지 않습니다. 서버가 여러 대면 "방에 전달"이 "보냄 × 대수"가 정상입니다.
 - **Prometheus** http://localhost:9090 → Status → Targets 에서 앱마다 수집 성공(UP)/실패를 봅니다.
 - 두 화면 모두 이 PC(127.0.0.1)에서만 열립니다.
 - **mcp-server는 평소 DOWN이 정상**입니다(관리 포트가 127.0.0.1에만 열려 컨테이너에서 닿지 않음). 지표를 보려면 `.\gradlew :mcp-server:bootRun --args="--management.server.address=0.0.0.0"`.

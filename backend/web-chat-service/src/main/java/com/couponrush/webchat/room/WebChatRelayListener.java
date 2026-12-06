@@ -26,10 +26,12 @@ public class WebChatRelayListener implements MessageListener {
 
     private final SimpMessagingTemplate messagingTemplate;
     private final ObjectMapper objectMapper;
+    private final WebChatMetrics metrics;   // 10-3c: 받아 넘긴 수·버린 수
 
-    public WebChatRelayListener(SimpMessagingTemplate messagingTemplate, ObjectMapper objectMapper) {
+    public WebChatRelayListener(SimpMessagingTemplate messagingTemplate, ObjectMapper objectMapper, WebChatMetrics metrics) {
         this.messagingTemplate = messagingTemplate;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     @Override
@@ -39,8 +41,10 @@ public class WebChatRelayListener implements MessageListener {
             chat = objectMapper.readValue(message.getBody(), WebChatMessage.class);
         } catch (IOException | RuntimeException e) { // RuntimeException: 레코드 생성자 검사(필수 값 없음)
             log.warn("읽을 수 없는 채팅 전달 메시지를 버립니다: {}", e.getMessage());
+            metrics.relayDropped();
             return;
         }
         messagingTemplate.convertAndSend(WebChatDestinations.room(chat.eventId()), chat);
+        metrics.relayed();
     }
 }

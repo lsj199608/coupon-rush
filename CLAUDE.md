@@ -335,7 +335,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
         "URL·상태 코드별 요청 수" 표 패널(increase[$__range], instant): **처음 나타난 라벨 조합의 첫 요청은 increase가 세지 않는다**(이전 값 없음 — 관리자 생성 1번이 0건).
         `http://localhost`(포트 80)는 **클러스터 게이트웨이**라 수집 대상이 아니다 — bootRun 앱을 보려면 프론트 http://localhost:5173. 클러스터 수집은 10-5.
         Grafana 취약점은 A(공식 이미지 그대로, 127.0.0.1에만)로 결정 2026-12-06 — Go 쪽(Critical 3)은 Grafana 새 빌드, Alpine 쪽(zlib 등)은 apk upgrade로 고칠 수 있음 실제 확인: 앱 3개 bootRun + 요청 → 모든 패널 쿼리에 값, Grafana API로 데이터 소스 OK·패널 9개·익명 401
-  - [ ] 10-3) 업무 지표 — 2026-12-06 결정: 묶음 셋으로 나눠 한 번에 하나(a 발급 → b LLM·검색 → c 채팅), 새 대시보드 "업무 지표"(coupon-rush-business.json)
+  - [x] 10-3) 업무 지표 — 2026-12-06 결정: 묶음 셋으로 나눠 한 번에 하나(a 발급 → b LLM·검색 → c 채팅), 새 대시보드 "업무 지표"(coupon-rush-business.json)
     - [x] 10-3a) 발급 (coupon-api, 2026-12-06) — 실제 확인: bootRun + 5173에서 발급 1번·같은 이벤트 다시 1번 → success 1·duplicate 1·COMPLETED 1·반영 시간 1건(0.16초), Prometheus 저장값 일치. 확인 중 메모리 부족 → Kubernetes를 끄고 확인(클러스터 + compose + bootRun 동시는 이 PC에 무거움)
           coupon/issue/CouponIssueMetrics(요청 경로): coupon_issue_decisions_total{result=Lua 판정 5종 소문자}(동기·비동기 모두), coupon_issue_publish_failures_total.
           async/CouponIssueConsumerMetrics(처리 경로, AtomicLong → Micrometer, 읽는 메서드는 그대로): coupon_issue_results_total{status, reason}(DB 확정 후 1건씩 —
@@ -357,7 +357,18 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
           대시보드 업무 지표에 LLM·검색 구역(패널 10개). 테스트: llm-service CostControlFlowTest(지표 4)·ChatbotOrchestratorTest(도구 2)·ManagementPortTest,
           coupon-api EventSearchApiTest 지표(4)·ManagementPortTest. 실제 확인: bootRun 2개 + 같은 검색 2번 → ai 2·completed 1·cached 1·finished completed 2·토큰·예산 게이지, Prometheus UP.
           메모: coupon-api 재시작 직후 llm-results 파티션 배정(약 15초) 전 결과는 배정 뒤 반영된다(유실 아님)
-    - [ ] 10-3c) 채팅: 현재 연결 수·메시지·거절·저장 성공/실패/버림
+    - [x] 10-3c) 채팅 (web-chat-service, 2026-12-06) — 브라우저 확인: 회원 창 + 시크릿 창(비로그인) → 연결 member 1·anonymous 1(TCP 2와 일치), 창 닫으면 줄어듦,
+          보냄 5 = 방에 전달 5 = 저장 5 = DB web_chat_messages 5행, 도배 거절 3. 빈 메시지·DB 장애 중 저장 실패는 테스트로만.
+          room/WebChatMetrics: web_chat_connections{kind=member·anonymous}(게이지 — 세션 ID 맵을 긁을 때 셈. Spring 이 같은 세션 끊김을 두 번 낼 수 있어
+          단순 ±1 이 아니라 맵 삭제로), web_chat_connection_rejections_total{reason}(입구 검사가 ERROR 프레임을 보낼 때 — unauthorized·forbidden_destination·
+          login_required·error), web_chat_messages_sent_total(컨트롤러, 발행 성공 뒤), web_chat_send_rejections_total{reason}(컨트롤러 예외 처리기 —
+          rate_limited·empty_message·message_too_long·invalid_message·unavailable), web_chat_messages_relayed_total / web_chat_relay_dropped_total(Redis 리스너 —
+          서버 N 대면 relayed = sent × N). 저장: WebChatHistoryWriter 의 AtomicLong → Micrometer web_chat_history_{saved, failed_attempts}_total,
+          web_chat_history_dropped_total{reason=queue_full·gave_up}, 게이지 web_chat_history_queue_size (savedCount() 등 읽는 메서드는 그대로).
+          **방(이벤트)·회원 ID 는 태그 금지.** 대시보드 업무 지표에 채팅 구역(패널 6개, 기존 줄은 그대로 두고 끝에 추가).
+          연결 수 패널은 **쌓기(stacking) 끔** — 쌓으면 위 선(member)이 합계 높이(member + anonymous)에 그려져 "member 2"로 읽혔다(브라우저 확인 중 발견).
+          확인 메모: 같은 브라우저의 새 창·탭은 refresh 쿠키를 같이 써서 회원 연결 — 비로그인은 시크릿 창. 개발 모드(StrictMode)는 창마다 티켓 2번(연결 열었다 닫고 다시).
+          테스트: WebChatRoomTest 지표 4개(연결 수 증감·보내기 거절 사유별·연결 거절·0 으로 미리 있음), ManagementPortTest(이름). web-chat-service 84개 통과
   - [ ] 10-4) 알림 규칙 (오류율, 랙 증가, 앱 다운)
   - [ ] 10-5) (나중) 로컬 Kubernetes → AWS에 올리기
   - 미정: 처음부터 로컬 Kubernetes에서 할지 (제안은 compose 먼저)
@@ -1255,7 +1266,7 @@ GET /api/web-chat/rooms/{eventId}/messages?beforeId=&size= → WHERE event_id = 
   JPA 없이 JdbcTemplate (묶음 INSERT·커서 조회 두 가지뿐).
 - **저장 때문에 대화가 느려지거나 멈추지 않게**: 방에 먼저 발행, 저장은 대기열에 넣기만. DB 실패 → 그 묶음을 들고 retry-delay(1s, 2배씩) 뒤 재시도, 그동안 뒤 묶음이 앞지르지 않음,
   max-attempts(5)를 넘기면 버리고 ERROR(저장할 수 없는 묶음 하나가 영원히 막지 않게). 대기열(10,000)이 차면 저장만 포기(WARN, 1·1000건마다).
-  INSERT 는 트랜잭션 없이 → 중간 실패 후 재시도해도 ON CONFLICT로 중복 없음. 지표: savedCount / failedAttemptCount / droppedCount.
+  INSERT 는 트랜잭션 없이 → 중간 실패 후 재시도해도 ON CONFLICT로 중복 없음. 지표: savedCount / failedAttemptCount / droppedCount (10-3c부터 Micrometer → web_chat_history_*).
   전용 스레드: @Scheduled 스레드(= 브로커 하트비트 스케줄러)를 쓰면 DB가 느릴 때 하트비트까지 밀린다. SmartLifecycle phase MAX-1000 = WebSocket·브로커보다 늦게 멈추며 남은 것 1회 저장.
   Hikari connection-timeout 3000(ms 숫자 — "3s"는 바인딩 실패로 기동 실패했음), pool 4.
 - 한계: 메모리 대기열이라 서버가 갑자기 죽으면 저장 전 메시지(≤ 0.2초 + 재시도 중 묶음)를 잃는다 — 채팅은 잃어도 되는 데이터로 보고 단순함을 택함

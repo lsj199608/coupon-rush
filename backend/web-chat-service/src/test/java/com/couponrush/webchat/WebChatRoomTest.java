@@ -6,6 +6,7 @@ import com.couponrush.webchat.room.WebChatDestinations;
 import com.couponrush.webchat.room.WebChatMessage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +73,9 @@ class WebChatRoomTest {
 
     @Autowired
     ObjectMapper objectMapper;
+
+    @Autowired
+    MeterRegistry registry;   // 10-3c 지표 — 컨텍스트 공유라 값은 전후 차이로 (연결 수 게이지는 0 이 될 때까지 기다린 뒤)
 
     private WebSocketStompClient stompClient;
     private final List<Client> clients = new ArrayList<>();
@@ -326,6 +330,100 @@ class WebChatRoomTest {
     }
 
     // ── 도우미 ──
+
+    // ───────────────────────── 지표 (10-3c) ─────────────────────────
+
+    @Test
+    void 지표_연결_수는_회원과_비로그인으로_나눠_세고_끊으면_줄어든다() throws Exception {
+        // 앞 테스트가 닫은 연결의 끊김 이벤트가 늦게 올 수 있어 0 이 될 때까지 기다리고 시작한다
+        await().atMost(5, TimeUnit.SECONDS).until(() -> connections("member") == 0 && connections("anonymous") == 0);
+
+        Client member = connect(newUserId());
+        Client anonymous = connect(null);
+        await().atMost(5, TimeUnit.SECONDS).until(() -> connections("member") == 1 && connections("anonymous") == 1);
+
+        member.close();
+        anonymous.close();
+        await().atMost(5, TimeUnit.SECONDS).until(() -> connections("member") == 0 && connections("anonymous") == 0);
+    }
+
+    @Test
+    void 지표_보낸_메시지와_보내기_거절을_사유별로_센다() throws Exception {
+        long eventId = 91;
+        Client sender = connect(newUserId());
+        Room room = sender.subscribeRoom(eventId);
+        double invalid = sendRejections("invalid_message");
+        Errors errors = sender.subscribeErrors();   // 구독 확인용 형식 오류 1건 (invalid_message)
+        double empty = sendRejections("empty_message");
+        double tooLong = sendRejections("message_too_long");
+        double rateLimited = sendRejections("rate_limited");
+        double sent = counter("web.chat.messages.sent");
+        double relayed = counter("web.chat.messages.relayed");
+
+        // 도배 한도(테스트 설정 3개)는 내용 검사보다 먼저 세므로 거절된 메시지도 한도를 쓴다
+        sender.send(sendTo(eventId), Map.of("content", "   "));
+        errors.next();
+        sender.send(sendTo(eventId), Map.of("content", "가".repeat(WebChatMessage.CONTENT_MAX + 1)));
+        errors.next();
+        sender.send(sendTo(eventId), Map.of("content", "안녕"));
+        room.next();
+        sender.send(sendTo(eventId), Map.of("content", "또"));
+        assertThat(errors.next().get("code").asText()).isEqualTo("WEB_CHAT_RATE_LIMITED");
+
+        assertThat(sendRejections("invalid_message") - invalid).isEqualTo(1);
+        assertThat(sendRejections("empty_message") - empty).isEqualTo(1);
+        assertThat(sendRejections("message_too_long") - tooLong).isEqualTo(1);
+        assertThat(sendRejections("rate_limited") - rateLimited).isEqualTo(1);
+        // 방 메시지는 Redis 를 거쳐 다른 스레드에서 오므로 카운터는 잠깐 뒤에 오를 수 있다
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertThat(counter("web.chat.messages.sent") - sent).as("거절된 3건은 안 셈").isEqualTo(1);
+            assertThat(counter("web.chat.messages.relayed") - relayed).as("서버 1대 = 보낸 수와 같다").isEqualTo(1);
+        });
+    }
+
+    @Test
+    void 지표_ERROR_프레임으로_끊은_연결을_사유별로_센다() throws Exception {
+        double unauthorized = connectionRejections("unauthorized");
+        double loginRequired = connectionRejections("login_required");
+
+        connectExpectingRejection("not-a-ticket");
+        Client anonymous = connect(null);
+        anonymous.send(sendTo(92), Map.of("content", "안녕"));
+        anonymous.nextErrorFrame();
+
+        // ERROR 프레임을 보내기 직전에 세므로 클라이언트가 받았을 때는 이미 올라가 있다
+        assertThat(connectionRejections("unauthorized") - unauthorized).isEqualTo(1);
+        assertThat(connectionRejections("login_required") - loginRequired).isEqualTo(1);
+    }
+
+    @Test
+    void 지표_모든_사유가_0_으로_미리_있다() {
+        for (String reason : List.of("rate_limited", "empty_message", "message_too_long", "invalid_message", "unavailable", "login_required")) {
+            assertThat(registry.find("web.chat.send.rejections").tag("reason", reason).counter()).as(reason).isNotNull();
+        }
+        for (String reason : List.of("unauthorized", "forbidden_destination", "login_required", "error")) {
+            assertThat(registry.find("web.chat.connection.rejections").tag("reason", reason).counter()).as(reason).isNotNull();
+        }
+        for (String reason : List.of("queue_full", "gave_up")) {
+            assertThat(registry.find("web.chat.history.dropped").tag("reason", reason).counter()).as(reason).isNotNull();
+        }
+    }
+
+    private double connections(String kind) {
+        return registry.get("web.chat.connections").tag("kind", kind).gauge().value();
+    }
+
+    private double sendRejections(String reason) {
+        return registry.get("web.chat.send.rejections").tag("reason", reason).counter().count();
+    }
+
+    private double connectionRejections(String reason) {
+        return registry.get("web.chat.connection.rejections").tag("reason", reason).counter().count();
+    }
+
+    private double counter(String name) {
+        return registry.get(name).counter().count();
+    }
 
     private static long newUserId() {
         return USER_IDS.incrementAndGet();

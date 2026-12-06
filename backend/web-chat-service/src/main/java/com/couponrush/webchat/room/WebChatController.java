@@ -25,9 +25,11 @@ public class WebChatController {
     private static final Logger log = LoggerFactory.getLogger(WebChatController.class);
 
     private final WebChatService webChatService;
+    private final WebChatMetrics metrics;   // 10-3c: 보낸 메시지·보내기 거절 수 (입구라 성공·거절이 모두 여기를 지난다)
 
-    public WebChatController(WebChatService webChatService) {
+    public WebChatController(WebChatService webChatService, WebChatMetrics metrics) {
         this.webChatService = webChatService;
+        this.metrics = metrics;
     }
 
     @MessageMapping("/events/{eventId}/chat")
@@ -37,12 +39,14 @@ public class WebChatController {
             throw new WebChatRejectedException(WebChatErrorCode.WEB_CHAT_LOGIN_REQUIRED);
         }
         webChatService.send(eventId, user, request.content());
+        metrics.sent();   // 발행까지 성공한 뒤에만 (발행 실패는 예외 → 아래 거절로 셈)
     }
 
     /** 거절 사유를 보낸 세션에만 (broadcast=false — 같은 회원의 다른 탭에는 보내지 않음). */
     @MessageExceptionHandler
     @SendToUser(destinations = WebChatDestinations.ERRORS, broadcast = false)
     public WebChatError handleRejected(WebChatRejectedException e) {
+        metrics.sendRejected(e.code());
         return WebChatError.of(e.code());
     }
 
@@ -51,6 +55,7 @@ public class WebChatController {
     @SendToUser(destinations = WebChatDestinations.ERRORS, broadcast = false)
     public WebChatError handleUnreadable(MessageConversionException e) {
         log.debug("읽을 수 없는 채팅 메시지: {}", e.getMessage());
+        metrics.sendRejected(WebChatErrorCode.WEB_CHAT_INVALID_MESSAGE);
         return WebChatError.of(WebChatErrorCode.WEB_CHAT_INVALID_MESSAGE);
     }
 }

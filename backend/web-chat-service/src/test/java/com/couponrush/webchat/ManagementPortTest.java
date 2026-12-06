@@ -47,6 +47,24 @@ class ManagementPortTest {
     }
 
     @Test
+    void 채팅_업무_지표가_Prometheus_이름으로_나온다() throws Exception {
+        // 10-3c: 기동 때 0 으로 미리 만든 지표라 채팅을 한 번도 안 해도 나온다. 대시보드 쿼리가 이 이름을 쓴다
+        String metrics = get(managementPort, "/actuator/prometheus").body();
+
+        assertThat(metrics)
+                .containsPattern("web_chat_connections\\{[^}]*kind=\"member\"")
+                .containsPattern("web_chat_connection_rejections_total\\{[^}]*reason=\"unauthorized\"")
+                .contains("web_chat_messages_sent_total")
+                .containsPattern("web_chat_send_rejections_total\\{[^}]*reason=\"rate_limited\"")
+                .contains("web_chat_messages_relayed_total")
+                .contains("web_chat_relay_dropped_total")
+                .contains("web_chat_history_saved_total")
+                .contains("web_chat_history_failed_attempts_total")
+                .containsPattern("web_chat_history_dropped_total\\{[^}]*reason=\"gave_up\"")
+                .contains("web_chat_history_queue_size");
+    }
+
+    @Test
     void 관리_포트의_health_는_UP_이다() throws Exception {
         HttpResponse<String> response = get(managementPort, "/actuator/health");
 

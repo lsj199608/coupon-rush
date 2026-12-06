@@ -1,5 +1,6 @@
 package com.couponrush.webchat.room;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.couponrush.webchat.config.WebChatProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -111,7 +112,7 @@ class WebChatHistoryWriterTest {
                 // 저장 스레드 간격은 길게 — 테스트가 flush() 를 직접 부른다
                 new WebChatProperties.History(Duration.ofHours(1), batchSize, queueCapacity, maxAttempts,
                         Duration.ofSeconds(1), 50, 100));
-        return new WebChatHistoryWriter(repository, properties, clock);
+        return new WebChatHistoryWriter(repository, properties, clock, new SimpleMeterRegistry());   // 10-3c: 테스트마다 새 registry
     }
 
     private static WebChatMessage message(String content) {

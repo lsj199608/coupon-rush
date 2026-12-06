@@ -2,6 +2,7 @@ package com.couponrush.webchat.auth;
 
 import com.couponrush.webchat.room.WebChatDestinations;
 import com.couponrush.webchat.room.WebChatErrorCode;
+import com.couponrush.webchat.room.WebChatMetrics;
 import com.couponrush.webchat.room.WebChatRejectedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,12 +41,15 @@ public class StompInboundGuard implements ChannelInterceptor {
 
     private final WebChatTicketAuthenticator authenticator;
     private final MessageChannel clientOutboundChannel;
+    private final WebChatMetrics metrics;   // 10-3c: ERROR 프레임으로 끊은 연결 수 (사유별)
 
     /** clientOutboundChannel 은 이 인터셉터를 등록하는 WebSocket 설정이 만드는 Bean 이라 @Lazy 로 순환을 끊는다. */
     public StompInboundGuard(WebChatTicketAuthenticator authenticator,
-                             @Lazy @Qualifier("clientOutboundChannel") MessageChannel clientOutboundChannel) {
+                             @Lazy @Qualifier("clientOutboundChannel") MessageChannel clientOutboundChannel,
+                             WebChatMetrics metrics) {
         this.authenticator = authenticator;
         this.clientOutboundChannel = clientOutboundChannel;
+        this.metrics = metrics;
     }
 
     @Override
@@ -93,6 +97,7 @@ public class StompInboundGuard implements ChannelInterceptor {
 
     /** ERROR 프레임: message 헤더 = 사유 코드, 본문 = 고정 안내 문구 (내부 정보 없음). 받는 연결은 세션 ID 로 정해진다. */
     private void sendError(StompHeaderAccessor client, WebChatErrorCode code) {
+        metrics.connectionRejected(code);   // 거절 두 갈래(사유 있는 거절·처리 오류)가 모두 여기를 지난다
         StompHeaderAccessor error = StompHeaderAccessor.create(StompCommand.ERROR);
         error.setMessage(code.name());
         error.setContentType(TEXT_PLAIN_UTF8);
