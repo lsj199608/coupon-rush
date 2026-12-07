@@ -10,7 +10,7 @@ Redis(원자적 재고 차감), Kafka(비동기 발급), 소셜 로그인(카카
 | Frontend | React 19 + Vite 6 + TypeScript, React Router 7, TanStack Query 5, axios |
 | Infra | Docker Compose (로컬) |
 
-설계와 측정 결과는 [`docs/concurrency-notes.md`](docs/concurrency-notes.md)에, 단계별 결정 사항은 [`CLAUDE.md`](CLAUDE.md)에 있습니다.
+설계와 측정 결과는 [`docs/concurrency-notes.md`](docs/concurrency-notes.md)에, 진행 상황은 [`docs/progress.md`](docs/progress.md), 기능별 설계 메모는 [`docs/design/`](docs/design/), 규칙·명령은 [`CLAUDE.md`](CLAUDE.md)에 있습니다.
 
 ```
 브라우저 ─ localhost:5173 (Vite) ─ 프록시 /api, /oauth2, /login/oauth2 ─▶ localhost:8080 (Spring Boot)

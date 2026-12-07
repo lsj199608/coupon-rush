@@ -1,0 +1,30 @@
+# 인프라 — compose · 이미지
+
+compose 구성, Kafka 설정, 서비스 이미지(8-1). Kubernetes는 [kubernetes.md](kubernetes.md), AWS는 [../aws-deploy.md](../aws-deploy.md).
+
+> 2026-12-07 CLAUDE.md에서 옮긴 기록이다 (글은 그대로, 제목 단계만 조정). 규칙·명령·주의사항 요약은 CLAUDE.md에 있다.
+
+## compose · 이미지 · Kafka
+- 이미지: pgvector/pgvector:pg17, redis:8.12-alpine(2026-11-26 7.4 → 8.12, 보안 검사), apache/kafka:3.9.1 (KRaft 단일 노드)
+- Kafka 리스너 2개: PLAINTEXT://localhost:9092(호스트에서 실행하는 앱·도구용, 기존) + INTERNAL://kafka:29092(compose 네트워크 안 컨테이너용).
+  컨테이너가 localhost:9092로 붙으면 자기 자신을 가리킨다. 호스트에는 29092를 열지 않는다.
+- compose Kafka 힙 KAFKA_HEAP_OPTS -Xms256m -Xmx512m (2026-12-06, 클러스터와 같게 — 이미지 기본 1GB 라 컨테이너가 1.04GB → 0.40GB). 이 PC(15.5GB)는 메모리가 빠듯해
+  `%USERPROFILE%.wslconfig` 에 [experimental] autoMemoryReclaim=gradual(Docker VM 이 쥔 리눅스 캐시를 Windows 에 돌려줌, 원본 .wslconfig.bak-20261206)도 넣었다 — PC 설정이라 git 에 없음.
+- Kafka 데이터 위치는 KAFKA_LOG_DIRS=/var/lib/kafka/data (볼륨). 이미지 기본값 /tmp/kraft-combined-logs라서 7단계 전까지는 볼륨이 쓰이지 않아
+  컨테이너를 다시 만들면 토픽·오프셋이 사라졌다 (재시작은 괜찮았음). 토픽은 각 앱이 기동 시 NewTopic으로 다시 만든다.
+- llm-service 컨테이너(`docker compose --profile llm up -d --build`): 빌드 컨텍스트 backend/, Dockerfile은 llm-service/Dockerfile,
+  .dockerignore가 build·.gradle·coupon-api/src 제외. 환경변수는 LLM_*·Kafka·Redis만 넘기고 .env를 통째로 주지 않는다(비밀값 분리).
+  포트를 열지 않는다. 호스트 bootRun과 동시에 켜지 않는다(같은 컨슈머 그룹).
+  **계약(llm-contract)이나 llm-service 코드가 바뀌면 `--build`로 다시 빌드한다** — 2026-11-14 11-09 빌드 이미지가 EVENT_SEARCH를 몰라
+  역직렬화 실패 → DLT → 결과 없음 → 검색이 매번 FALLBACK/TIMEOUT이 됐다 (로그: "not one of the values accepted for Enum class").
+
+## 서비스 이미지 (8-1)
+- **서비스 이미지 (8-1)**: 이름 `coupon-rush/{coupon-api|llm-service|mcp-server|web-chat-service|frontend}:local`, 빌드 명령은 README "서비스 이미지 빌드".
+  백엔드 Dockerfile은 backend/{모듈}/Dockerfile, 컨텍스트 backend/, 네 개가 같은 모양: JDK에서 bootJar만(테스트 없음) → eclipse-temurin:21-jre-jammy + curl, uid 10001 app.
+  settings.gradle이 모든 모듈을 include하므로 **모듈 build.gradle은 전부 COPY**(의존성 계층), 소스는 자기·의존 모듈만. 새 모듈을 추가하면 네 Dockerfile에 build.gradle COPY 한 줄씩.
+  backend/.dockerignore는 build·.gradle·src/test 제외(예전엔 coupon-api/src도 뺐음).
+  JRE 기본 이미지는 jammy 유지 — 2026-11-26 비교 jammy 0C/0H, noble 0C/0H, alpine 1C/2H.
+  프론트: node:26-alpine에서 npm ci + npm run build → **nginx:alpine을 직접 비root로**(user 지시어 삭제, pid /tmp, /var/cache/nginx chown, 8080) —
+  nginxinc/nginx-unprivileged:alpine은 9C/31H로 훨씬 많았다. nginx 단계에서 `apk upgrade`(zlib 1.4 수정판 — Critical 1 제거).
+  이미지 스캔 결과(2026-11-26): 백엔드 4개는 spring-webmvc 2C(영향 없음, [../progress.md](../progress.md)의 보안 검사)만, 프론트는 High 2(libxml2·musl, 수정판 없음). 설정 frontend/nginx/default.conf(/healthz, /assets/ 1년 immutable, index.html no-cache, SPA try_files, server_tokens off).
+  Docker HEALTHCHECK는 compose용이고 Kubernetes는 매니페스트 probe를 쓴다. mcp-server는 이미지 안에서도 127.0.0.1에만 열림 → 8-3에서 바꿈.

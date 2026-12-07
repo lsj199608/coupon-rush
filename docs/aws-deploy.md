@@ -1,7 +1,7 @@
 # AWS EKS 배포 (8단계 8-7~)
 
 로컬 Kubernetes(Docker Desktop, 8-0~8-6)에서 끝까지 동작시킨 매니페스트를 AWS EKS에 올린다.
-**공부할 때만 켜고 끝나면 지운다.** 진행 상황 요약은 CLAUDE.md "진행 상황 8", 이 문서는 설계·순서·남은 일.
+**공부할 때만 켜고 끝나면 지운다.** 진행 상황 요약은 [progress.md](progress.md) "8.", 이 문서는 설계·순서·남은 일.
 
 - 상태 (2026-12-02): **첫 실제 배포 성공 후 지움.** eksctl create → aws-setup → https://couponrush.duckdns.org 로그인·관리자 지정(prod 인증서) → aws-teardown.
   첫 실행에서 문제 9가지를 만나 고쳤다 → 7장. 인증서(prod, 2027-03-02까지)는 `%USERPROFILE%\.coupon-rush\gateway-tls.json`에 백업 — 다음엔 되돌려 재발급하지 않는다.

@@ -11,7 +11,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
  * 패키지 의존 방향 규칙. 사람이 기억해서 지키던 설계 규칙을 테스트로 고정한다 (어기면 빌드 실패).
  * <p>
  * 아직 검사하지 않는 것: 패키지 순환 전체. coupon ↔ coupon.issue/stock/search/dto, user ↔ auth.jwt 순환이 남아 있다
- * (CLAUDE.md "Redis 발급" 패키지 메모 — 도메인을 coupon/domain 으로 내리면 없앨 수 있음). 정리하면 slices().should().beFreeOfCycles() 를 추가한다.
+ * (docs/design/coupon-issue.md "Redis 발급" 패키지 메모 — 도메인을 coupon/domain 으로 내리면 없앨 수 있음). 정리하면 slices().should().beFreeOfCycles() 를 추가한다.
  * <p>
  * 모든 규칙은 대상 클래스가 하나도 없으면 실패한다 (ArchUnit 기본값) — 패키지 이름이 바뀌면 규칙이 조용히 무력해지지 않는다.
  */
