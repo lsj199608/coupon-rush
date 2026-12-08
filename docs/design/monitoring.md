@@ -81,16 +81,39 @@
         다시 켜면 37초 뒤 양쪽에서 해제. 메모: 로컬은 bootRun 안 한 앱이 늘 AppDown 으로 뜬다(정상). 클러스터(10-5)에서는 mcp-server 제외를 풀 것
         업무 알림 재현: llm-service 를 끈 채 자연어 검색 4번(POST /api/coupons/search, 공개) → 15초 뒤 TIMEOUT 4 → 58초 뒤 LlmTimeoutsFrequent firing.
         건수 요약은 {{ printf `%.0f` $value }} — increase() 가 구간 끝을 추정해 "4.035건"처럼 나와서. 템플릿 안 따옴표는 백틱(YAML 큰따옴표와 충돌)
-  - [ ] 10-5) 클러스터에 모니터링 올리기 ← **다음 작업** (2026-12-06 설명까지 함, 시작 안 함). compose 의 Prometheus·Grafana·Alertmanager 를 Kubernetes 안으로.
-        **아직 안 정한 것 (다음 세션에서 사용자에게 먼저 물을 것)** — 제안:
-        ① 설치 방식: A. 직접 YAML + Kustomize(추천 — Pod 자동 찾기·RBAC 를 직접 봄, 합계 약 0.5GB) / B. kube-prometheus-stack Helm(실무 흔함, Operator·기본 알림 수십 개, 1~1.5GB — 이 PC 엔 빠듯)
-        ② kube-state-metrics 추가(추천 — Pod 재시작 반복·Deployment 가용 Pod 부족 알림, 약 50MB)
-        ③ 범위: 10-5a 로컬 Kubernetes 먼저 → 10-5b AWS 는 따로(ECR push·eksctl 은 요금 — 실행 전 확인)
-        계획(A 기준): 네임스페이스 monitoring + Prometheus(PVC, Pod 목록 읽는 RBAC, kubernetes_sd pod — 컨테이너 포트 이름 management 인 Pod 만) + Grafana + Alertmanager,
-        설정 파일은 infra/monitoring/ 원본을 local-setup.ps1 이 ConfigMap 으로(Kustomize 는 폴더 밖 파일을 못 읽음, postgres-init 과 같은 방식), Grafana 비밀번호 Secret,
-        밖(게이트웨이)에 안 열고 kubectl port-forward 로만. NetworkPolicy 에 Prometheus → 관리 포트 허용(EKS 는 정책을 지켜서 mcp-server 9082 가 막힘).
-        AppDown 의 mcp-server 제외를 규칙에서 빼고 compose 수집 설정 쪽 표시(예: 라벨)로 옮김(클러스터에선 mcp-server 관리 포트에 닿음).
-        **앱 이미지 4개 재빌드 + rollout 필요** — 클러스터 이미지엔 10-1(관리 포트·/livez probe)·10-3(업무 지표)이 아직 없다.
-        확인: Targets 에 Pod 6개(coupon-api 2·web-chat 2·llm 1·mcp 1) UP, 대시보드가 2대 합으로, Pod 삭제 → 알림.
-        ⚠ 이 PC(15.5GB)는 클러스터를 켜는 동안 **compose 스택을 내린다**(클러스터 + compose + bootRun 동시는 메모리 부족 — 2026-12-06 bootRun 이 두 번 강제 종료됨).
+  - [ ] 10-5) 클러스터에 모니터링 올리기 ← **진행 중 10-5a**. compose 의 Prometheus·Grafana·Alertmanager 를 Kubernetes 안으로.
+        **2026-12-08 결정**: ① 설치 = **kube-prometheus-stack Helm**(실무에서 가장 흔한 방식 — 처음 제안은 직접 YAML 이었으나 사용자가 Helm 선택)
+        ② kube-state-metrics 추가(차트에 포함) ③ 10-5a 로컬 Kubernetes 먼저 → 10-5b AWS 는 따로(ECR push·eksctl 은 요금 — 실행 전 확인).
+        Helm 은 모니터링에만 쓴다 — 우리 앱·데이터 저장소는 그대로 Kustomize(base + overlays).
+    - [ ] 10-5a) 로컬 Kubernetes (2026-12-08 파일 작성)
+          파일: infra/k8s/monitoring/values-local.yaml(차트 94.5.0 설정), infra/k8s/monitoring/pod-monitor.yaml(+ kustomization.yaml), infra/k8s/monitoring-setup.ps1(설치).
+          구성(네임스페이스 monitoring, 릴리스 이름 monitoring): Prometheus Operator + Prometheus(PVC 5Gi, 보관 7일, 15초) + Alertmanager + Grafana + kube-state-metrics.
+          **끈 것**: node-exporter(노드가 이 PC 하나, WSL 에서 호스트 경로 붙이기가 자주 실패), etcd·controller-manager·scheduler·kube-proxy 수집과 그 규칙
+          (kubeadm 은 127.0.0.1 에만 열려 못 긁음 → 켜 두면 "…Down" 알림이 늘 울림, EKS 도 관리형이라 못 긁음), 기본 알림 중 Watchdog·InfoInhibitor(보낼 곳 없음).
+          메모리 요청 합계 약 0.6GB(limits 합 약 1.8GB).
+          **원본은 infra/monitoring/ 하나**(compose 와 같은 파일) — monitoring-setup.ps1 이 만든다: Secret grafana-admin(.env GRAFANA_ADMIN_PASSWORD),
+          Secret alertmanager-coupon-rush(alertmanager.yml → 키 alertmanager.yaml, values 의 configSecret), ConfigMap coupon-rush-dashboards(라벨 grafana_dashboard=1,
+          annotation grafana_folder=Coupon Rush → Grafana sidecar 가 읽음), PrometheusRule coupon-rush(rules.yml 을 spec 아래로 들여쓴 것). 그다음 kubectl apply -k infra/k8s/monitoring.
+          **우리 앱 수집 = PodMonitor**(Service 가 아니라 Pod — 관리 포트는 Service 에 없음): 네임스페이스 coupon-rush, app.kubernetes.io/name 이 앱 4개, 포트 이름 management.
+          relabel 로 job=spring-apps, application=Pod 라벨 → compose 와 같은 이름이라 대시보드·알림 규칙을 고치지 않고 그대로 쓴다.
+          values 의 *SelectorNilUsesHelmValues: false — 기본은 Helm 릴리스 라벨이 붙은 PodMonitor·규칙만 읽는다(우리 것은 kubectl 로 넣어서 라벨이 없음).
+          AppDown 의 mcp-server 제외를 규칙에서 빼고 compose prometheus.yml 대상 라벨 down_expected="true" 로 옮김(규칙: down_expected!="true") — 클러스터에선 mcp-server 도 감시.
+          NetworkPolicy mcp-server-ingress 에 monitoring 네임스페이스의 Prometheus → 9082 허용 추가(Docker Desktop 은 정책을 안 지켜 로컬에선 차이 없음, EKS 에서 필요).
+          화면은 게이트웨이에 붙이지 않고 kubectl port-forward 로만(Grafana 3000, Prometheus 9090, Alertmanager 9093).
+          PowerShell 메모: 한글이 든 파일을 `kubectl create … --dry-run -o yaml | kubectl apply` 로 넘기면 5.1 파이프가 한글을 깨뜨린다 → 지우고 다시 만들기 / UTF-8 임시 파일.
+          **앱 이미지 4개 재빌드 + rollout 필요** — 클러스터 이미지엔 10-1(관리 포트·/livez probe)·10-3(업무 지표)이 아직 없다.
+          **빈틈 메우기 — 알림 AppNoAvailablePods(클러스터 전용, 규칙 14개째)**: 클러스터에서는 Pod 가 없어지면 수집 대상 자체가 사라져 up 이 0 이 아니라 "없음" → AppDown 이 못 잡는다.
+          kube-state-metrics 의 kube_deployment_status_replicas_available == 0 (spec > 0 인 것만 — 일부러 0 대로 줄인 것은 제외) 1분 → critical. deployment → application 으로 label_replace 해서
+          Alertmanager 억제·묶음이 AppDown 과 같게. compose 에는 이 지표가 없어 아무것도 안 함. promtool 테스트 추가(가용 0 → 3분 firing, spec 0 인 mcp-server 는 제외).
+          실제 확인(2026-12-08): 앱 이미지 4개 재빌드 + rollout → monitoring-setup.ps1(helm --wait 약 7분, 이미지 첫 내려받기 포함) → Pod 5개 Running(operator·prometheus·alertmanager·grafana 3/3·ksm).
+          Targets: spring-apps **6개 UP**(coupon-api 2·web-chat 2·llm 1·mcp 1 — mcp-server 도 클러스터에선 수집됨), 차트 기본 대상(apiserver·kubelet·coredns·ksm 등)도 UP.
+          규칙: 우리 4묶음 14개 health ok, 알림 없음(설치 직후 KubeAPIDown 이 잠깐 pending → 해제). sum by (application)(rate(http_server_requests…)) 가 앱별로 2대 합.
+          Grafana: 데이터 소스 uid prometheus OK, "Coupon Rush" 폴더에 대시보드 2개 + 차트 기본 20개, 익명 401. ksm 가용 Pod: coupon-api 2·web-chat 2·llm 1·mcp 1·gateway 1.
+          **⚠ 남은 수동 확인 (다음 세션 — 다른 PC 또는 2026-12-09, 끝나야 10-5a 완료)**:
+          ① 브라우저로 Grafana(port-forward 3000) 대시보드 2개 눈으로 보기 — 패널마다 값, 2대 합, 차트 기본 대시보드(Pod CPU·메모리)
+          ② AppNoAvailablePods 실제로 울리기 — 지금은 promtool 로만 확인(롤링 업데이트가 옛 Pod 를 남겨 0 대가 잘 안 됨).
+             방법 예: kubectl patch 로 strategy Recreate + 없는 이미지 태그 → 1분 뒤 Alertmanager(9093) 도착 확인 → 되돌리기(rollout undo)
+          ③ 다른 PC 라면 먼저: 앱 이미지 4개 재빌드 + rollout(10-1·10-3 반영), Helm 설치, infra/.env GRAFANA_ADMIN_PASSWORD, compose 끄기
+          ⚠ 이 PC(15.5GB)는 클러스터를 켜는 동안 **compose 스택을 내린다**(클러스터 + compose + bootRun 동시는 메모리 부족 — 2026-12-06 bootRun 이 두 번 강제 종료됨).
+    - [ ] 10-5b) AWS — 10-5a 뒤. values-aws(저장소 클래스 gp3 등), EKS 는 NetworkPolicy 를 지키므로 9082 허용 규칙 확인
   - 2026-12-06 결정: compose 먼저(10-1~10-4 완료) → 클러스터는 10-5

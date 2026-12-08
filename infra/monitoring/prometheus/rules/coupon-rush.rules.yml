@@ -16,15 +16,31 @@ groups:
   - name: coupon-rush-apps
     rules:
       - alert: AppDown
-        # mcp-server 는 로컬에서 관리 포트가 127.0.0.1 에만 열려 컨테이너(Prometheus)가 못 긁는다 → 평소 DOWN 이 정상이라 뺀다 (2026-12-06 결정).
-        # 클러스터(10-5)에서는 닿으므로 그때 이 조건을 뺀다. 다른 앱은 bootRun 을 안 했으면 그대로 뜬다 — "꺼져 있다"는 사실이 맞으므로
-        expr: up{job="spring-apps", application!="mcp-server"} == 0
+        # down_expected="true" 대상은 뺀다 — compose 의 mcp-server 는 관리 포트가 127.0.0.1 에만 열려 컨테이너(Prometheus)가 못 긁어서 평소 DOWN 이 정상이다.
+        # 그 표시는 compose prometheus.yml 이 대상에 붙인다(2026-12-08, 10-5): 클러스터에서는 mcp-server 도 닿으므로 같은 규칙으로 감시된다.
+        # 다른 앱은 bootRun 을 안 했으면 그대로 뜬다 — "꺼져 있다"는 사실이 맞으므로
+        expr: up{job="spring-apps", down_expected!="true"} == 0
         for: 1m
         labels:
           severity: critical
         annotations:
           summary: "{{ $labels.application }} 에서 지표를 가져오지 못함 (꺼졌거나 응답 없음)"
           description: "1분 넘게 관리 포트({{ $labels.instance }}) 수집 실패. 로컬이면 bootRun 을 안 했을 수 있다. Prometheus → Status → Targets 에 실패 이유가 있다."
+
+      - alert: AppNoAvailablePods
+        # 클러스터 전용(10-5) — Kubernetes 에서는 Pod 가 없어지면 수집 대상 자체가 사라져 up 이 0 이 아니라 "없음"이 된다 → AppDown 이 못 잡는다.
+        # 그래서 kube-state-metrics 가 알려 주는 "Deployment 의 가용 Pod 수"로 본다. 일부러 0 대로 줄인 Deployment(spec 0)는 뺀다.
+        # compose 에는 이 지표가 없어서 이 규칙은 아무것도 하지 않는다. application 라벨을 붙여 Alertmanager 의 억제·묶음이 AppDown 과 같게 동작
+        expr: |
+          label_replace(kube_deployment_status_replicas_available{namespace="coupon-rush"}, "application", "$1", "deployment", "(.*)") == 0
+          and on (deployment)
+          kube_deployment_spec_replicas{namespace="coupon-rush"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.application }} 에 준비된 Pod 가 하나도 없음"
+          description: "1분 넘게 가용 Pod 0개. kubectl get pods -n coupon-rush 와 kubectl describe 로 이유(이미지·probe 실패·재시작 반복)를 본다."
 
       - alert: HighHttp5xxRate
         # 5xx 비율이 5% 넘음. 단 초당 요청이 0.1건 이상일 때만 — 요청 1건 중 1건 실패(100%) 같은 적은 표본의 오판을 막는다.

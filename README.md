@@ -238,13 +238,13 @@ docker compose --profile monitoring up -d     # 끄기: docker compose --profile
   연결 거절(티켓 만료 등), 대화 저장(성공·실패 시도·버림), 저장 대기열. 지표 이름은 `web_chat_*`, **web-chat-service 를 bootRun 으로 띄웠을 때만** 값이 있습니다.
   방(이벤트)별 숫자는 지표에 넣지 않습니다. 서버가 여러 대면 "방에 전달"이 "보냄 × 대수"가 정상입니다.
 - **Prometheus** http://localhost:9090 → Status → Targets 에서 앱마다 수집 성공(UP)/실패를 봅니다.
-- **알림 (10-4)**: 규칙은 `infra/monitoring/prometheus/rules/coupon-rush.rules.yml`(13개 — 앱 다운, 5xx 비율, 응답 느림, DB 커넥션 대기, 힙,
+- **알림 (10-4)**: 규칙은 `infra/monitoring/prometheus/rules/coupon-rush.rules.yml`(14개 — 앱 다운, 가용 Pod 0개(클러스터 전용), 5xx 비율, 응답 느림, DB 커넥션 대기, 힙,
   Kafka 발행 실패, DLT, 재고 미적재, 컨슈머 밀림, LLM 예산 80%, LLM TIMEOUT 잦음, 채팅 저장 포기·대기열).
   Prometheus http://localhost:9090/alerts 에서 규칙별 상태(inactive / pending = 조건은 맞지만 지속 시간 전 / firing),
   firing 은 **Alertmanager** http://localhost:9093 으로 넘어가 같은 앱·같은 문제끼리 묶입니다(Silences 로 잠시 끄기).
   지금은 보낼 곳 없이 화면에서만 봅니다(메신저로 받으려면 `infra/monitoring/alertmanager/alertmanager.yml`의 receivers — 웹훅 주소는 비밀값).
-  로컬에서는 **bootRun 안 한 앱은 앱 다운 알림이 뜨는 게 정상**입니다(1분 뒤). mcp-server는 늘 DOWN이라 대상에서 뺐습니다.
-  규칙 테스트: `docker run --rm -v "C:devcoupon-rushinframonitoringprometheusules:/rules:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /rules/coupon-rush.rules.test.yml`
+  로컬에서는 **bootRun 안 한 앱은 앱 다운 알림이 뜨는 게 정상**입니다(1분 뒤). mcp-server는 늘 DOWN이라 대상에서 뺐습니다(prometheus.yml 의 `down_expected: "true"` 표시).
+  규칙 테스트: `docker run --rm -v "C:/dev/coupon-rush/infra/monitoring/prometheus/rules:/rules:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /rules/coupon-rush.rules.test.yml`
 - 세 화면 모두 이 PC(127.0.0.1)에서만 열립니다.
 - **mcp-server는 평소 DOWN이 정상**입니다(관리 포트가 127.0.0.1에만 열려 컨테이너에서 닿지 않음). 지표를 보려면 `.\gradlew :mcp-server:bootRun --args="--management.server.address=0.0.0.0"`.
   llm-service도 컨테이너(llm 프로필)로 띄우면 수집되지 않고, bootRun일 때만 됩니다.
@@ -381,6 +381,24 @@ kubectl get pods -n coupon-rush                                      # 8개 모�
   손으로 한 번: `kubectl create job --from=cronjob/coupon-batch coupon-batch-manual-1 -n coupon-rush` → `kubectl logs -n coupon-rush job/coupon-batch-manual-1`.
   **9단계 전부터 쓰던 클러스터(기존 PVC)**는 배치 계정이 없습니다 — `local-setup.ps1` → coupon-api 이미지 다시 빌드 + `kubectl rollout restart deploy/coupon-api`(V11·V12)
   → `kubectl rollout restart statefulset/postgres`(새 Secret·스크립트) → `kubectl exec -n coupon-rush postgres-0 -- sh /docker-entrypoint-initdb.d/30-coupon-batch-db.sh`
+
+### 클러스터 모니터링 (10-5, kube-prometheus-stack Helm)
+
+클러스터 앱(Pod)의 지표를 클러스터 안의 Prometheus·Grafana·Alertmanager 로 모읍니다. 대시보드·알림 규칙·Alertmanager 설정은 compose 와 **같은 파일**(`infra/monitoring/`)을 씁니다.
+준비: Helm(`winget install Helm.Helm`), `infra/.env`의 `GRAFANA_ADMIN_PASSWORD`, 앱이 클러스터에 떠 있을 것(위). compose 모니터링은 꺼 둡니다(같은 포트·메모리).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File infra/k8s/monitoring-setup.ps1   # Secret·대시보드·규칙 + helm upgrade --install + PodMonitor (다시 실행 = 갱신)
+kubectl get pods -n monitoring                                           # operator·prometheus·alertmanager·grafana·kube-state-metrics
+kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80        # http://localhost:3000 (admin / GRAFANA_ADMIN_PASSWORD)
+kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090      # http://localhost:9090 → Status → Targets
+kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 9093    # http://localhost:9093
+```
+
+- 화면은 게이트웨이(http://localhost)에 붙이지 않고 port-forward 로만 엽니다.
+- Grafana 의 "Coupon Rush" 폴더에 우리 대시보드 2개, 그 밖의 폴더에 차트가 주는 Kubernetes 대시보드(Pod·네임스페이스별 CPU·메모리 등)가 있습니다.
+- 대시보드 JSON·알림 규칙·alertmanager.yml 을 고쳤으면 `monitoring-setup.ps1` 을 다시 실행합니다.
+- 지우기: `helm uninstall monitoring -n monitoring; kubectl delete -k infra/k8s/monitoring` (수집 데이터 PVC 는 남음 — `kubectl delete pvc -n monitoring --all`).
 
 ## AWS EKS로 실행 (8단계, 공부할 때만 켜고 지우기)
 

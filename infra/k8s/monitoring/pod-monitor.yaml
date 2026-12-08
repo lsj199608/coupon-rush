@@ -1,0 +1,34 @@
+# 우리 앱 4개 수집 (10-5a) — compose prometheus.yml 의 job spring-apps 를 클러스터 방식으로 옮긴 것
+#
+# PodMonitor = "이런 라벨의 Pod 의 이 포트를 긁어라". Prometheus Operator 가 읽어서 Prometheus 설정을 대신 만든다.
+#   Pod 가 늘거나(2대) 새로 떠서 IP 가 바뀌어도 Kubernetes API 로 다시 찾으므로 주소를 적지 않는다 (compose 는 주소를 직접 적음)
+#   Service 가 아니라 Pod 를 직접 고르는 이유: 관리 포트(management)는 Service 에 넣지 않았다(10-1 — 밖에서 안 닿게)
+#
+# 확인: kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090 → http://localhost:9090 → Status → Targets
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: coupon-rush-apps
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [coupon-rush]
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [coupon-api, llm-service, mcp-server, web-chat-service]   # coupon-batch 는 짧게 끝나는 Job 이라 제외(10-1)
+  podMetricsEndpoints:
+    - port: management            # 컨테이너 포트 이름 (서비스 포트 + 1000)
+      path: /actuator/prometheus
+      interval: 15s
+      scrapeTimeout: 5s
+      relabelings:
+        # 대시보드·알림 규칙이 compose 와 같은 이름으로 찾게 맞춘다 (job="spring-apps", application=앱 이름)
+        - targetLabel: job
+          replacement: spring-apps
+        # 앱이 꺼져 Pod 가 응답하지 않아도 up 에 앱 이름이 남게 Pod 라벨에서 붙인다 (compose 에서 대상마다 붙인 것과 같은 이유)
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+          targetLabel: application
+        - sourceLabels: [__meta_kubernetes_pod_name]
+          targetLabel: pod

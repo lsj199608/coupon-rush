@@ -37,8 +37,9 @@ scrape_configs:
         # llm-service 를 compose 컨테이너(llm 프로필)로 띄우면 이 주소로는 안 닿는다(컨테이너가 포트를 열지 않음) → DOWN.
         # 지표를 보려면 bootRun 으로 띄운다
       - targets: ["host.docker.internal:9082"]
-        labels: { application: mcp-server }
+        labels: { application: mcp-server, down_expected: "true" }
         # mcp-server 는 관리 포트도 127.0.0.1 에만 열린다(10-1, 이 PC 밖에서 못 쓰게) → 컨테이너에서는 안 닿아 평소엔 DOWN 이 정상.
+        # down_expected="true" = 알림 규칙 AppDown 이 이 대상을 빼는 표시(10-5 — 규칙에 앱 이름을 적지 않고 여기서 정한다. 클러스터에서는 닿으므로 안 붙임)
         # 지표를 보고 싶을 때만: .\gradlew :mcp-server:bootRun --args="--management.server.address=0.0.0.0"
       - targets: ["host.docker.internal:9083"]
         labels: { application: web-chat-service }

@@ -80,7 +80,7 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
 | [docs/design/infra.md](docs/design/infra.md) | docker-compose.yml, Dockerfile, 이미지 버전 |
 | [docs/design/kubernetes.md](docs/design/kubernetes.md) | infra/k8s/ (매니페스트·앱·게이트웨이 nginx·ShedLock·여러 대) |
 | [docs/aws-deploy.md](docs/aws-deploy.md) | infra/eks/, infra/k8s/aws*, AWS 배포 |
-| [docs/design/monitoring.md](docs/design/monitoring.md) | infra/monitoring/, *Metrics 클래스, 관리 포트 |
+| [docs/design/monitoring.md](docs/design/monitoring.md) | infra/monitoring/, infra/k8s/monitoring*, *Metrics 클래스, 관리 포트 |
 | [docs/manual-check.md](docs/manual-check.md) | 수동 확인 절차·기록표 (브라우저·클러스터·AWS) |
 | [docs/kafka-study-notes.md](docs/kafka-study-notes.md) | Kafka 개념 정리 (토픽·그룹·오프셋 커밋) |
 | README.md | 실행 방법·환경변수 표·이미지 빌드·로컬 Kubernetes·AWS 실행 명령 |
@@ -187,7 +187,7 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
 - 상세(Kafka 리스너·이미지 선택·서비스 이미지 Dockerfile): [docs/design/infra.md](docs/design/infra.md)
 
 ### 로컬 Kubernetes (Docker Desktop, **kubeadm** 방식)
-- 매니페스트 = 평범한 YAML + Kustomize: infra/k8s/base + overlays/local(·aws). Helm 안 씀. 네임스페이스 coupon-rush.
+- 매니페스트 = 평범한 YAML + Kustomize: infra/k8s/base + overlays/local(·aws). 앱·데이터 저장소엔 Helm 안 씀(모니터링만 Helm). 네임스페이스 coupon-rush.
 - 데이터 저장소: Postgres·Redis(AOF)·Kafka StatefulSet + PVC. 주소 postgres:5432, redis:6379, kafka-0.kafka.coupon-rush.svc.cluster.local:9092.
 - 앱: coupon-api·web-chat-service 2대(rolling update + graceful shutdown + PDB, 스케줄러는 ShedLock), llm-service·mcp-server 1대, coupon-batch CronJob(매일 03:00 KST).
   설정은 base/kustomization.yaml configMapGenerator(application.yml을 환경변수로 덮어씀), 비밀값은 local-setup.ps1이 .env에서 앱마다 Secret.
@@ -201,7 +201,9 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
 ### 모니터링
 - 앱 4개가 관리 포트(9080~9083) /actuator/prometheus로 내보냄(coupon-batch 제외). compose `monitoring` 프로필로 수집·대시보드·알림.
 - 대시보드는 infra/monitoring/grafana/dashboards/*.json 파일이 기준(화면에서 고치면 Export해서 옮김), 알림 규칙 rules/coupon-rush.rules.yml(+ promtool 테스트).
-- 클러스터에 올리기는 10-5(진행 예정). 상세 [docs/design/monitoring.md](docs/design/monitoring.md)
+- 클러스터(10-5): **kube-prometheus-stack Helm**(네임스페이스·릴리스 monitoring, 차트 버전은 monitoring-setup.ps1) + kube-state-metrics. node-exporter·컨트롤 플레인 수집은 끔(infra/k8s/monitoring/values-local.yaml).
+  우리 앱은 PodMonitor(포트 이름 management, relabel 로 job=spring-apps·application) → 대시보드·규칙을 compose 와 같은 파일로. 원본은 infra/monitoring/ 하나 — monitoring-setup.ps1 이 Secret·ConfigMap·PrometheusRule 로 넣는다.
+  상세 [docs/design/monitoring.md](docs/design/monitoring.md)
 
 ## 6. 자주 쓰는 명령 (PowerShell 기준)
 자세한 순서·환경변수는 README.md.
@@ -251,6 +253,9 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
   Prometheus http://localhost:9090 (Status → Targets, /alerts), Alertmanager http://localhost:9093
 - 설정을 바꾸면 `curl.exe -X POST http://localhost:9090/-/reload` (Alertmanager는 9093)
 - 알림 규칙 테스트: README 2-5의 promtool 명령
+- 클러스터(10-5): `powershell -ExecutionPolicy Bypass -File infra/k8s/monitoring-setup.ps1` (설치·갱신, 대시보드·규칙을 고친 뒤에도) →
+  `kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80` / `svc/monitoring-kube-prometheus-prometheus 9090` / `svc/monitoring-kube-prometheus-alertmanager 9093`.
+  지우기 `helm uninstall monitoring -n monitoring; kubectl delete -k infra/k8s/monitoring`
 
 ### 데이터 보기
 - 수동 확인 절차: docs/manual-check.md (로그인·발급·관리자·AI 문구·장애 격리·예산·모바일, 기록표 포함)
@@ -286,7 +291,7 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
 
 ### Windows · PowerShell · 이 PC
 - PowerShell 5.1 스크립트는 **BOM 있는 UTF-8**로 저장 — 없으면 한글 리터럴이 깨진다.
-- `kubectl exec -i`에 한글을 파이프하면 ?로 깨짐 → `$OutputEncoding = New-Object Text.UTF8Encoding($false)`. Git Bash에서 kubectl exec에 컨테이너 경로를 넘길 땐 `MSYS_NO_PATHCONV=1`.
+- `kubectl exec -i`에 한글을 파이프하면 ?로 깨짐 → `$OutputEncoding = New-Object Text.UTF8Encoding($false)`. 스크립트에서 한글 파일을 `kubectl create … --dry-run -o yaml | kubectl apply` 로 넘기지 않는다(지우고 다시 만들기·UTF-8 임시 파일 — monitoring-setup.ps1). Git Bash에서 kubectl exec에 컨테이너 경로를 넘길 땐 `MSYS_NO_PATHCONV=1`.
 - .sh 파일은 LF(.gitattributes) — CRLF면 컨테이너 sh가 실패.
 - **메모리**: 이 PC(15.5GB)에서 클러스터 + compose + bootRun 동시 실행은 메모리 부족(bootRun 강제 종료) → 클러스터를 켜는 동안 compose를 내린다. Kubernetes는 공부할 때만 켠다.
 - AWS CLI 설치 전에 연 셸은 kubectl이 `exec: executable aws not found` → 새 셸에서.

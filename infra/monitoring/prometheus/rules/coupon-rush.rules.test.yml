@@ -1,7 +1,7 @@
 # 알림 규칙 단위 테스트 (10-4) — 앱을 띄우지 않고 "이런 숫자가 이렇게 흐르면 몇 분 뒤 이 알림이 떠야 한다"를 검사한다.
 #
 # 실행 (Prometheus 이미지 안의 promtool):
-#   docker run --rm -v "C:\dev\coupon-rush\infra\monitoring\prometheus\rules:/rules:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /rules/coupon-rush.rules.test.yml
+#   docker run --rm -v "C:/dev/coupon-rush/infra/monitoring/prometheus/rules:/rules:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /rules/coupon-rush.rules.test.yml
 #
 # 읽는 법:
 #   input_series.values = interval(여기선 1분)마다의 값. '0+60x15' = 0 에서 시작해 1분마다 +60, 15번 (카운터 흉내), '1x4' = 1 을 5번
@@ -15,12 +15,12 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
-  # ── AppDown: 1분 넘게 꺼져야 뜨고, 다시 켜지면 풀린다. mcp-server 는 로컬에서 늘 DOWN 이라 대상이 아니다 ──
+  # ── AppDown: 1분 넘게 꺼져야 뜨고, 다시 켜지면 풀린다. down_expected="true" 대상(compose 의 mcp-server)은 빠진다 ──
   - interval: 1m
     input_series:
       - series: 'up{job="spring-apps", application="coupon-api", instance="host.docker.internal:9080"}'
         values: '1 1 0 0 0 1'            # 2분에 꺼지고 5분에 다시 켜짐
-      - series: 'up{job="spring-apps", application="mcp-server", instance="host.docker.internal:9082"}'
+      - series: 'up{job="spring-apps", application="mcp-server", down_expected="true", instance="host.docker.internal:9082"}'
         values: '0 0 0 0 0 0'            # 처음부터 계속 DOWN
     alert_rule_test:
       - eval_time: 2m                    # 막 꺼짐 → pending (아직 1분 안 됨)
@@ -39,6 +39,36 @@ tests:
               description: "1분 넘게 관리 포트(host.docker.internal:9080) 수집 실패. 로컬이면 bootRun 을 안 했을 수 있다. Prometheus → Status → Targets 에 실패 이유가 있다."
       - eval_time: 5m                    # 다시 켜짐 → 풀림
         alertname: AppDown
+        exp_alerts: []
+
+  # ── AppNoAvailablePods (클러스터): 가용 Pod 가 0 이 된 채 1분 → firing. 일부러 0 대로 줄인 mcp-server 는 빠진다 ──
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="coupon-rush", deployment="llm-service"}'
+        values: '1 1 0 0 0 1'            # 2분에 Pod 가 없어지고 5분에 돌아옴
+      - series: 'kube_deployment_spec_replicas{namespace="coupon-rush", deployment="llm-service"}'
+        values: '1x5'
+      - series: 'kube_deployment_status_replicas_available{namespace="coupon-rush", deployment="mcp-server"}'
+        values: '0x5'
+      - series: 'kube_deployment_spec_replicas{namespace="coupon-rush", deployment="mcp-server"}'
+        values: '0x5'                    # replicas: 0 으로 줄임 → 알림 대상 아님
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AppNoAvailablePods
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: AppNoAvailablePods
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: coupon-rush
+              deployment: llm-service
+              application: llm-service
+            exp_annotations:
+              summary: "llm-service 에 준비된 Pod 가 하나도 없음"
+              description: "1분 넘게 가용 Pod 0개. kubectl get pods -n coupon-rush 와 kubectl describe 로 이유(이미지·probe 실패·재시작 반복)를 본다."
+      - eval_time: 5m
+        alertname: AppNoAvailablePods
         exp_alerts: []
 
   # ── HighHttp5xxRate: 초당 1.1건 중 0.1건이 500 (약 9%) → 5분 뒤 firing ──

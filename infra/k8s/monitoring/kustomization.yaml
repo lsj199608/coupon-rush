@@ -1,0 +1,6 @@
+# 모니터링(10-5a) 중 Helm 차트 밖의 것 — monitoring-setup.ps1 이 helm 설치 뒤에 apply 한다
+#   (PodMonitor 는 차트가 설치하는 CRD 가 있어야 만들 수 있어서 base 와 따로 둔다 — base 를 apply 할 때 모니터링이 없어도 실패하지 않게)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - pod-monitor.yaml

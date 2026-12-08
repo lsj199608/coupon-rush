@@ -281,7 +281,8 @@
         집계 전 aggregated=false, 없으면 404) + 화면 /admin/events/:id/stats(요약 타일·시간대별 발급 막대 SVG·표로 보기·실패 사유 표), 끝난 이벤트 상세에 관리자 링크.
         테스트: CouponStatsApiTest(4), AdminStatsPage.test.tsx(7), utils/stats.test.ts(13).
   - [x] E6 브라우저 수동 확인 2026-12-04 (docs/manual-check.md N1~N5): compose DB 이벤트 9·10·11 — 요약·그래프 툴팁·Tab·표로 보기·실패 사유·관리자 링크·모바일 폭
-- [ ] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가) ← 10-1~10-4 완료(compose), **다음 작업 10-5**(클러스터에 모니터링 올리기, 미정 사항 3개를 먼저 물을 것).
+- [ ] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가) ← 10-1~10-4 완료(compose), **진행 중 10-5a**(로컬 클러스터에 모니터링 — 2026-12-08 결정: kube-prometheus-stack Helm + kube-state-metrics, 로컬 먼저 → 10-5b AWS).
+      2026-12-08 설치·API 확인까지 함. **⚠ 다음 세션에 수동 확인 남음**(브라우저 대시보드, AppNoAvailablePods 실제 알림 — design/monitoring.md 10-5a).
       단계별 기록·설계·10-5 계획은 [design/monitoring.md](design/monitoring.md)
 - [ ] 11. 관리형으로 옮기기 (마지막) — 배포·배치·모니터링이 끝난 뒤
   - [ ] ① 도메인 + ALB + ACM (2026-11-29 결정, docs/aws-deploy.md 6장) — 8단계의 DuckDNS + NLB + cert-manager를 실무에서 가장 흔한 AWS 구성으로 바꿔 보며 비교.
