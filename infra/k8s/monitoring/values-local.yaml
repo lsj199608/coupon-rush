@@ -90,7 +90,8 @@ grafana:
     enabled: false               # 대시보드·데이터 소스는 파일(ConfigMap)이 기준이라 Grafana 자체 저장은 없어도 된다
   resources:
     requests: { cpu: 50m, memory: 128Mi }
-    limits: { memory: 384Mi }
+    # 384Mi 에서 평소 약 330Mi 를 써 응답이 느려지고 liveness 실패로 재시작됨(2026-12-09) → 512Mi
+    limits: { memory: 512Mi }
   sidecar:
     dashboards:
       # 라벨 grafana_dashboard=1 인 ConfigMap 을 대시보드로 읽는다. 폴더는 ConfigMap 의 annotation grafana_folder

@@ -81,16 +81,16 @@
         다시 켜면 37초 뒤 양쪽에서 해제. 메모: 로컬은 bootRun 안 한 앱이 늘 AppDown 으로 뜬다(정상). 클러스터(10-5)에서는 mcp-server 제외를 풀 것
         업무 알림 재현: llm-service 를 끈 채 자연어 검색 4번(POST /api/coupons/search, 공개) → 15초 뒤 TIMEOUT 4 → 58초 뒤 LlmTimeoutsFrequent firing.
         건수 요약은 {{ printf `%.0f` $value }} — increase() 가 구간 끝을 추정해 "4.035건"처럼 나와서. 템플릿 안 따옴표는 백틱(YAML 큰따옴표와 충돌)
-  - [ ] 10-5) 클러스터에 모니터링 올리기 ← **진행 중 10-5a**. compose 의 Prometheus·Grafana·Alertmanager 를 Kubernetes 안으로.
+  - [ ] 10-5) 클러스터에 모니터링 올리기 ← 10-5a 완료, **다음 10-5b**. compose 의 Prometheus·Grafana·Alertmanager 를 Kubernetes 안으로.
         **2026-12-08 결정**: ① 설치 = **kube-prometheus-stack Helm**(실무에서 가장 흔한 방식 — 처음 제안은 직접 YAML 이었으나 사용자가 Helm 선택)
         ② kube-state-metrics 추가(차트에 포함) ③ 10-5a 로컬 Kubernetes 먼저 → 10-5b AWS 는 따로(ECR push·eksctl 은 요금 — 실행 전 확인).
         Helm 은 모니터링에만 쓴다 — 우리 앱·데이터 저장소는 그대로 Kustomize(base + overlays).
-    - [ ] 10-5a) 로컬 Kubernetes (2026-12-08 파일 작성)
+    - [x] 10-5a) 로컬 Kubernetes (2026-12-08 파일 작성, 2026-12-09 수동 확인 완료)
           파일: infra/k8s/monitoring/values-local.yaml(차트 94.5.0 설정), infra/k8s/monitoring/pod-monitor.yaml(+ kustomization.yaml), infra/k8s/monitoring-setup.ps1(설치).
           구성(네임스페이스 monitoring, 릴리스 이름 monitoring): Prometheus Operator + Prometheus(PVC 5Gi, 보관 7일, 15초) + Alertmanager + Grafana + kube-state-metrics.
           **끈 것**: node-exporter(노드가 이 PC 하나, WSL 에서 호스트 경로 붙이기가 자주 실패), etcd·controller-manager·scheduler·kube-proxy 수집과 그 규칙
           (kubeadm 은 127.0.0.1 에만 열려 못 긁음 → 켜 두면 "…Down" 알림이 늘 울림, EKS 도 관리형이라 못 긁음), 기본 알림 중 Watchdog·InfoInhibitor(보낼 곳 없음).
-          메모리 요청 합계 약 0.6GB(limits 합 약 1.8GB).
+          메모리 요청 합계 약 0.6GB(limits 합 약 1.9GB — 2026-12-09 Grafana 384Mi → 512Mi).
           **원본은 infra/monitoring/ 하나**(compose 와 같은 파일) — monitoring-setup.ps1 이 만든다: Secret grafana-admin(.env GRAFANA_ADMIN_PASSWORD),
           Secret alertmanager-coupon-rush(alertmanager.yml → 키 alertmanager.yaml, values 의 configSecret), ConfigMap coupon-rush-dashboards(라벨 grafana_dashboard=1,
           annotation grafana_folder=Coupon Rush → Grafana sidecar 가 읽음), PrometheusRule coupon-rush(rules.yml 을 spec 아래로 들여쓴 것). 그다음 kubectl apply -k infra/k8s/monitoring.
@@ -109,11 +109,26 @@
           Targets: spring-apps **6개 UP**(coupon-api 2·web-chat 2·llm 1·mcp 1 — mcp-server 도 클러스터에선 수집됨), 차트 기본 대상(apiserver·kubelet·coredns·ksm 등)도 UP.
           규칙: 우리 4묶음 14개 health ok, 알림 없음(설치 직후 KubeAPIDown 이 잠깐 pending → 해제). sum by (application)(rate(http_server_requests…)) 가 앱별로 2대 합.
           Grafana: 데이터 소스 uid prometheus OK, "Coupon Rush" 폴더에 대시보드 2개 + 차트 기본 20개, 익명 401. ksm 가용 Pod: coupon-api 2·web-chat 2·llm 1·mcp 1·gateway 1.
-          **⚠ 남은 수동 확인 (다음 세션 — 다른 PC 또는 2026-12-09, 끝나야 10-5a 완료)**:
+          **수동 확인 (2026-12-09 완료 — manual-check.md 기록표)**:
           ① 브라우저로 Grafana(port-forward 3000) 대시보드 2개 눈으로 보기 — 패널마다 값, 2대 합, 차트 기본 대시보드(Pod CPU·메모리)
           ② AppNoAvailablePods 실제로 울리기 — 지금은 promtool 로만 확인(롤링 업데이트가 옛 Pod 를 남겨 0 대가 잘 안 됨).
              방법 예: kubectl patch 로 strategy Recreate + 없는 이미지 태그 → 1분 뒤 Alertmanager(9093) 도착 확인 → 되돌리기(rollout undo)
+             **✅ 2026-12-09 확인 (llm-service)**: 14:13:48 Recreate + 이미지 :nope → 새 Pod ImagePullBackOff(가용 0) → 14:14:14 pending → 14:15:15 firing
+             → 14:15:21 Alertmanager 도착(application=llm-service, severity=critical, receiver screen-only, summary "llm-service 에 준비된 Pod 가 하나도 없음")
+             → apply -k 로 이미지 복구 → 14:16:29 Prometheus·Alertmanager 모두 해제. 시작부터 도착까지 약 1분 30초.
+             ⚠ 되돌리기 함정: 매니페스트에 strategy 가 없어서 `apply -k` 도 `rollout undo` 도 **Recreate 를 되돌리지 않는다**(이미지만 돌아옴)
+             → strategy 를 RollingUpdate(maxSurge·maxUnavailable 25%)로 다시 patch 해야 한다 (template 이 안 바뀌어 Pod 재시작 없음).
+             메모: 알림 라벨에 pod·instance 가 kube-state-metrics 의 것으로 붙는다(앱 Pod 아님) — 볼 때 헷갈리지 않게. 같은 시각 차트 기본 KubeAPIErrorBudgetBurn 이
+             firing 중이었음(Docker Desktop 재시작 때 API 오류로 보임, 이 테스트와 무관)
           ③ 다른 PC 라면 먼저: 앱 이미지 4개 재빌드 + rollout(10-1·10-3 반영), Helm 설치, infra/.env GRAFANA_ADMIN_PASSWORD, compose 끄기
           ⚠ 이 PC(15.5GB)는 클러스터를 켜는 동안 **compose 스택을 내린다**(클러스터 + compose + bootRun 동시는 메모리 부족 — 2026-12-06 bootRun 이 두 번 강제 종료됨).
-    - [ ] 10-5b) AWS — 10-5a 뒤. values-aws(저장소 클래스 gp3 등), EKS 는 NetworkPolicy 를 지키므로 9082 허용 규칙 확인
+          **로컬 한계 (2026-12-09 확인)**: 차트 기본 대시보드 "Kubernetes / Compute Resources / *"(Pod CPU·메모리)는 Docker Desktop 에서 **No data**.
+          Docker Desktop(런타임 docker 29, kubelet 1.36) 의 kubelet cAdvisor 가 **Pod 단위 cgroup 지표만** 내고 container·image 라벨이 비어 있다
+          (id=/kubepods/…/pod<UID>) → 차트 기록 규칙 node_namespace_pod_container:* 이 container!="" 조건이라 0건. Pod 단위 원본 지표는 들어온다 —
+          Explore 에서 `sum by (pod)(container_memory_working_set_bytes{namespace="coupon-rush"})`, `sum by (pod)(rate(container_cpu_usage_seconds_total{namespace="coupon-rush"}[5m]))`.
+          결정: 로컬용 Pod 단위 대시보드는 만들지 않고 기록만, 기본 대시보드는 10-5b(EKS, containerd)에서 확인.
+          **Grafana 재시작 (2026-12-09)**: 메모리 약 330Mi / 제한 384Mi 에서 응답이 느려져 liveness 실패로 재시작 → 그때 열어 둔 port-forward 는 끊긴 채 남아 브라우저가 계속 기다린다(다시 실행).
+          Prometheus 조회를 스크립트로 할 땐 port-forward 대신 `kubectl get --raw "/api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=…"` 가 안정적.
+    - [ ] 10-5b) AWS — 10-5a 뒤. values-aws(저장소 클래스 gp3 등), EKS 는 NetworkPolicy 를 지키므로 9082 허용 규칙 확인.
+          차트 기본 대시보드(Pod CPU·메모리)가 나오는지 확인 — 로컬 Docker Desktop 에선 cAdvisor 한계로 안 나옴(10-5a 로컬 한계)
   - 2026-12-06 결정: compose 먼저(10-1~10-4 완료) → 클러스터는 10-5

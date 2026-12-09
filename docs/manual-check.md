@@ -378,3 +378,11 @@ LLM 은 fake 그대로(H 제외). 클러스터 DB·Redis 는 compose 와 별개 
 | ① 클라이언트 IP 보존 |✓ | 2026-12-03 비로그인 검색 → Redis `llm:search-rate:{ip:…}` 가 내 공인 IP (NLB preserve_client_ip, 로컬은 192.168.127.x 하나였음) |
 | ② NetworkPolicy 실제 차단 |✓ | 2026-12-03 임시 curl Pod·coupon-api → mcp-server:8082 시간 초과, llm-service → UP (VPC CNI network policy) |
 | preStop 비교 |✓ | 2026-12-03 부하(6동시) 중 coupon-api Pod 하나 삭제, 있음/없음 각 2회: GET 목록 약 300건씩·POST 발급 300건씩 **모두 실패 0** (사라질 때까지 있음 13~14초 / 없음 3~6초). 노드 2대·초당 6~7건(시드니 왕복)에서는 차이가 드러나지 않음 → 설정은 유지 |
+
+**로컬 Kubernetes 모니터링 (10-5a)** — `infra/k8s/monitoring-setup.ps1` 설치 후 port-forward(Grafana 3000·Prometheus 9090·Alertmanager 9093), 절차는 [design/monitoring.md](design/monitoring.md) 10-5a
+
+| 항목 | 결과 (✓/✗) | 메모 |
+|---|---|---|
+| Grafana 우리 대시보드 2개 |✓ | 2026-12-09 브라우저, 패널마다 값 나옴 |
+| 차트 기본 대시보드 (Pod CPU·메모리) | 로컬 불가 | 2026-12-09 No data — Docker Desktop kubelet cAdvisor 가 Pod 단위 지표만(container 라벨 없음). Pod 단위는 Explore 쿼리로 확인, 기본 대시보드는 10-5b(EKS)에서 |
+| AppNoAvailablePods 실제 알림 |✓ | 2026-12-09 llm-service Recreate + 없는 이미지 → 가용 0 → 1분 뒤 firing → 6초 뒤 Alertmanager 도착(application=llm-service, critical) → 복구 후 해제. 되돌릴 땐 strategy 도 다시 patch(apply -k 로는 안 돌아옴) |
