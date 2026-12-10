@@ -129,6 +129,18 @@
           결정: 로컬용 Pod 단위 대시보드는 만들지 않고 기록만, 기본 대시보드는 10-5b(EKS, containerd)에서 확인.
           **Grafana 재시작 (2026-12-09)**: 메모리 약 330Mi / 제한 384Mi 에서 응답이 느려져 liveness 실패로 재시작 → 그때 열어 둔 port-forward 는 끊긴 채 남아 브라우저가 계속 기다린다(다시 실행).
           Prometheus 조회를 스크립트로 할 땐 port-forward 대신 `kubectl get --raw "/api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=…"` 가 안정적.
-    - [ ] 10-5b) AWS — 10-5a 뒤. values-aws(저장소 클래스 gp3 등), EKS 는 NetworkPolicy 를 지키므로 9082 허용 규칙 확인.
+    - [ ] 10-5b) AWS — 10-5a 뒤. EKS 는 NetworkPolicy 를 지키므로 9082 허용 규칙 확인.
           차트 기본 대시보드(Pod CPU·메모리)가 나오는지 확인 — 로컬 Docker Desktop 에선 cAdvisor 한계로 안 나옴(10-5a 로컬 한계)
+          **2026-12-10 파일 작성 (배포 전)** — 2026-12-10 결정: node-exporter 켬.
+          - infra/k8s/monitoring/values-aws.yaml: values-local.yaml **위에 덧붙이는 것**(helm -f 두 개, 뒤가 이김) — 같은 설정을 두 파일에 따로 두면 어긋나서 다른 것만 적는다.
+            ① nodeExporter 켬 + 리소스(요청 10m/32Mi, 제한 96Mi) + defaultRules node·nodeExporterAlerting·nodeExporterRecording 켬 — EKS 는 진짜 EC2 노드 2대라
+            "8GB 노드에 얼마나 남았나"를 본다(로컬은 WSL 호스트 경로 문제로 끔). ② Prometheus PVC storageClassName gp3 명시(기본 StorageClass 라 없어도 되지만
+            기본값이 바뀌면 조용히 달라지지 않게). 컨트롤 플레인·kube-proxy 수집은 EKS 도 끔(그대로).
+          - monitoring-setup.ps1 `-Target local|aws`(기본 local): aws 는 aws-common.ps1 을 dot-source → Assert-EksContext + StorageClass gp3 확인.
+            ⚠ dot-source 를 스크립트 변수보다 **먼저** — PowerShell 변수는 대소문자를 안 가려 aws-common 의 $Namespace(coupon-rush)가 $namespace(monitoring)를 덮는다.
+          - aws-teardown.ps1: monitoring 네임스페이스가 있으면 helm uninstall → StatefulSet → PVC 삭제(Prometheus PVC 는 volumeClaimTemplate 이라 남음),
+            남은 EBS 조회에 monitoring 태그. aws-common 에 $MonitoringNamespace.
+          - 확인(배포 없이): helm template 로컬/AWS 비교 — AWS 만 node-exporter DaemonSet·storageClassName gp3·node 규칙, Watchdog·스케줄러 규칙은 둘 다 없음.
+            스크립트 3개 구문 검사 통과(BOM 유지). **실제 동작은 클러스터를 만든 뒤** (manual-check 기록표 "AWS 모니터링 (10-5b)").
+          - 실행 때 주의: ECR 이미지는 2026-12-03 것(10-1·10-3 전)이라 aws-setup 을 `-SkipBuild` 없이.
   - 2026-12-06 결정: compose 먼저(10-1~10-4 완료) → 클러스터는 10-5

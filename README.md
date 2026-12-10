@@ -399,6 +399,7 @@ kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 9
 - Grafana 의 "Coupon Rush" 폴더에 우리 대시보드 2개, 그 밖의 폴더에 차트가 주는 Kubernetes 대시보드(Pod·네임스페이스별 CPU·메모리 등)가 있습니다.
 - 대시보드 JSON·알림 규칙·alertmanager.yml 을 고쳤으면 `monitoring-setup.ps1` 을 다시 실행합니다.
 - 지우기: `helm uninstall monitoring -n monitoring; kubectl delete -k infra/k8s/monitoring` (수집 데이터 PVC 는 남음 — `kubectl delete pvc -n monitoring --all`).
+- AWS EKS 에서는 `-Target aws` (아래 AWS 절).
 
 ## AWS EKS로 실행 (8단계, 공부할 때만 켜고 지우기)
 
@@ -411,7 +412,8 @@ kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 9
 eksctl create cluster -f infra/eks/cluster.yaml                       # 15~20분 — 여기서부터 요금
 powershell -ExecutionPolicy Bypass -File infra/k8s/aws-setup.ps1      # ECR·이미지·컨트롤러·앱·DuckDNS·인증서 (이미지 그대로면 -SkipBuild)
 # … https://couponrush.duckdns.org 에서 확인 …
-powershell -ExecutionPolicy Bypass -File infra/k8s/aws-teardown.ps1   # 인증서 백업 → NLB·EBS 먼저 삭제 → 클러스터 삭제 → 남은 것 확인
+powershell -ExecutionPolicy Bypass -File infra/k8s/monitoring-setup.ps1 -Target aws   # (선택, 10-5b) 모니터링 + node-exporter, 디스크 gp3 5Gi. 화면은 위 port-forward 그대로
+powershell -ExecutionPolicy Bypass -File infra/k8s/aws-teardown.ps1   # 인증서 백업 → NLB·EBS(모니터링 디스크 포함) 먼저 삭제 → 클러스터 삭제 → 남은 것 확인
 ```
 
 - **클러스터를 `eksctl delete cluster`로 바로 지우지 말 것** — NLB·EBS 디스크가 AWS에 남아 요금이 계속 나간다. 항상 aws-teardown.ps1로.

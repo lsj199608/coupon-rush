@@ -3,6 +3,7 @@
 # 순서가 중요하다. NLB 는 Load Balancer Controller 가, EBS 디스크는 EBS CSI 드라이버가 "대신" 만들고 지운다 —
 # 둘 다 클러스터 안에 있으므로 **클러스터를 먼저 지우면 지워 줄 주체가 사라져 NLB·디스크가 AWS 에 남고 요금이 계속 나간다.**
 #   (StatefulSet PVC 는 Retain(8-2)이라 Pod 를 지워도 남는다 → 여기서 직접 지운다. DB 는 매번 새로 — docs/aws-deploy.md)
+#   모니터링(10-5b, 네임스페이스 monitoring)을 깔았으면 그 Prometheus 디스크(EBS)도 같이 지운다 — 안 깔았으면 그냥 넘어감
 # ECR 이미지는 남긴다 (월 수십 센트, 다음에 -SkipBuild 로 바로 쓰려고). 다 지우려면 맨 아래 안내
 # ⚠ 이 파일은 BOM 있는 UTF-8 로 저장한다
 $ErrorActionPreference = 'Stop'
@@ -43,10 +44,19 @@ if ($lbHost) {
 }
 
 # ── 3. 데이터 저장소 + PVC → EBS 삭제 ───────────────────────────
-Write-Step '3. StatefulSet·PVC 삭제 → EBS 디스크가 사라질 때까지'
+Write-Step '3. StatefulSet·PVC 삭제 (앱 + 모니터링) → EBS 디스크가 사라질 때까지'
 # PVC 는 쓰는 Pod 가 있으면 지워지지 않는다(보호 장치) → Pod 부터
 Invoke-Native 'StatefulSet 삭제' { kubectl delete statefulset --all -n $Namespace --wait=true }
 Invoke-Native 'PVC 삭제' { kubectl delete pvc --all -n $Namespace --wait=true --timeout=300s }
+# 모니터링: Prometheus StatefulSet 은 Operator 가 만든 것이라 helm uninstall 로 Prometheus 를 지우고, PVC(volumeClaimTemplate)는 남으므로 직접 지운다.
+# 아래 PV 대기는 클러스터의 **모든** PV 를 보므로 이걸 빼먹으면 5분 기다리다 멈춘다
+if (Get-NativeOutput { kubectl get namespace $MonitoringNamespace --ignore-not-found -o name }) {
+    if (Get-NativeOutput { helm status monitoring -n $MonitoringNamespace }) {
+        Invoke-Native '모니터링 helm uninstall' { helm uninstall monitoring -n $MonitoringNamespace --wait --timeout 5m }
+    }
+    Invoke-Native '모니터링 StatefulSet 삭제' { kubectl delete statefulset --all -n $MonitoringNamespace --wait=true }
+    Invoke-Native '모니터링 PVC 삭제' { kubectl delete pvc --all -n $MonitoringNamespace --wait=true --timeout=300s }
+}
 $pvLeft = $null
 for ($i = 0; $i -lt 60; $i++) {
     $pvLeft = Get-NativeOutput { kubectl get pv -o 'jsonpath={.items[*].metadata.name}' }
@@ -86,7 +96,7 @@ if (-not $deleted) {
 Write-Step '5. 남은 것 확인'
 $clusters = Get-NativeOutput { aws eks list-clusters --query 'clusters' --output text }
 # EBS CSI 드라이버가 만든 디스크에는 PVC 네임스페이스 태그가 붙는다
-$volumes = Get-NativeOutput { aws ec2 describe-volumes --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$Namespace" --query 'Volumes[].VolumeId' --output text }
+$volumes = Get-NativeOutput { aws ec2 describe-volumes --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$Namespace,$MonitoringNamespace" --query 'Volumes[].VolumeId' --output text }
 # Load Balancer Controller 가 만든 로드밸런서에는 클러스터 태그가 붙는다
 $lbs = Get-NativeOutput { aws resourcegroupstaggingapi get-resources --resource-type-filters elasticloadbalancing:loadbalancer --tag-filters "Key=elbv2.k8s.aws/cluster,Values=$ClusterName" --query 'ResourceTagMappingList[].ResourceARN' --output text }
 

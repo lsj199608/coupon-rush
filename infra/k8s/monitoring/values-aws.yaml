@@ -1,0 +1,41 @@
+# kube-prometheus-stack (10-5b) — AWS EKS 용 덧붙임 설정
+#   설치: powershell -ExecutionPolicy Bypass -File infra/k8s/monitoring-setup.ps1 -Target aws
+#         → helm 에 -f values-local.yaml -f values-aws.yaml 순서로 넘긴다 (뒤 파일이 앞 파일 값을 덮어씀)
+#   그래서 이 파일에는 **로컬과 다른 것만** 적는다. 수집 주기·보관·Grafana·Alertmanager·컨트롤 플레인 끄기는 values-local.yaml 그대로
+#
+# 노드: m7i-flex.large(8GB / 2 vCPU) 2대 — 앱·데이터 저장소·게이트웨이 위에 모니터링 메모리 요청 약 0.6GB + node-exporter 2개
+#       (Pod 수 제한 노드당 29 — node-exporter 는 노드마다 1개씩 늘어남)
+# 요금: Prometheus 디스크 = EBS gp3 5Gi (월 약 $0.5, 시간 단위). 클러스터를 지울 때 aws-teardown.ps1 이 helm uninstall + PVC 삭제로 같이 지운다
+
+# ── node-exporter 켜기 (로컬에선 끔) ──
+# 로컬은 노드가 이 PC 하나(WSL 가상 머신)이고 호스트 경로 붙이기가 자주 실패해서 껐다.
+# EKS 는 진짜 EC2 노드 2대 → 노드 CPU·메모리·디스크·네트워크를 본다 ("8GB 노드에 얼마나 남았나"가 이 단계의 관심사)
+# DaemonSet(노드마다 1개), hostNetwork 9100 — Prometheus 는 노드 주소:9100 으로 긁는다 (노드 보안 그룹은 노드끼리 모든 통신 허용)
+nodeExporter:
+  enabled: true
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 96Mi }
+
+# node-exporter 를 켰으니 그 지표를 쓰는 기본 규칙·대시보드도 켠다 (values-local 의 rules 중 이 셋만 덮어씀 — 나머지 false 는 그대로)
+defaultRules:
+  rules:
+    node: true
+    nodeExporterAlerting: true
+    nodeExporterRecording: true
+
+# ── Prometheus 디스크 = gp3 ──
+# overlays/aws/storageclass.yaml 의 gp3 가 기본 StorageClass 라 안 적어도 되지만, 이름을 적어 둔다
+# (기본값이 바뀌거나 없을 때 조용히 다른 디스크가 되거나 Pending 이 되지 않게 — 없으면 PVC 가 Pending 으로 바로 드러남)
+# EBS 는 가용 영역(AZ)에 묶인다 — gp3 는 WaitForFirstConsumer 라 Prometheus Pod 가 뜬 노드의 AZ 에 만들어진다
+prometheus:
+  prometheusSpec:
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi

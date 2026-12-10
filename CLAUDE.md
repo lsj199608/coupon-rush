@@ -253,7 +253,7 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
   Prometheus http://localhost:9090 (Status → Targets, /alerts), Alertmanager http://localhost:9093
 - 설정을 바꾸면 `curl.exe -X POST http://localhost:9090/-/reload` (Alertmanager는 9093)
 - 알림 규칙 테스트: README 2-5의 promtool 명령
-- 클러스터(10-5): `powershell -ExecutionPolicy Bypass -File infra/k8s/monitoring-setup.ps1` (설치·갱신, 대시보드·규칙을 고친 뒤에도) →
+- 클러스터(10-5): `powershell -ExecutionPolicy Bypass -File infra/k8s/monitoring-setup.ps1` (설치·갱신, 대시보드·규칙을 고친 뒤에도. EKS는 `-Target aws` — values-aws.yaml 덧붙임) →
   `kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80` / `svc/monitoring-kube-prometheus-prometheus 9090` / `svc/monitoring-kube-prometheus-alertmanager 9093`.
   지우기 `helm uninstall monitoring -n monitoring; kubectl delete -k infra/k8s/monitoring`
 

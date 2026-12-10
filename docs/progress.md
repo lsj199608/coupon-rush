@@ -282,6 +282,8 @@
         테스트: CouponStatsApiTest(4), AdminStatsPage.test.tsx(7), utils/stats.test.ts(13).
   - [x] E6 브라우저 수동 확인 2026-12-04 (docs/manual-check.md N1~N5): compose DB 이벤트 9·10·11 — 요약·그래프 툴팁·Tab·표로 보기·실패 사유·관리자 링크·모바일 폭
 - [ ] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가) ← 10-1~10-4 완료(compose), **10-5a 완료**(로컬 클러스터에 모니터링 — 2026-12-08 결정: kube-prometheus-stack Helm + kube-state-metrics), **다음: 10-5b AWS**(요금 — 실행 전 확인).
+      10-5b 파일 작성 2026-12-10 완료(values-aws.yaml — node-exporter 켬·gp3, monitoring-setup.ps1 -Target aws, aws-teardown 이 모니터링 EBS 도 삭제, helm template·구문 검사로 확인).
+      남은 것: 실제 배포·확인(eksctl create → aws-setup **-SkipBuild 없이**(ECR 이미지가 10-1 전) → monitoring-setup -Target aws → manual-check "AWS 모니터링 (10-5b)" → aws-teardown).
       2026-12-08 설치·API 확인, 2026-12-09 수동 확인: Grafana 대시보드 2개 값 ✓, AppNoAvailablePods 실제 알림 → Alertmanager 도착·해제 ✓ (manual-check.md 기록표).
       차트 기본 Pod CPU·메모리 대시보드는 Docker Desktop cAdvisor 한계로 로컬 No data → 10-5b(EKS)에서 확인. Grafana 메모리 제한 384Mi → 512Mi(liveness 실패로 재시작됐음).
       단계별 기록·설계·10-5 계획은 [design/monitoring.md](design/monitoring.md)

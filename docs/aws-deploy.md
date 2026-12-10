@@ -134,11 +134,21 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
    ⚠ 클러스터부터 지우면 NLB를 지울 주체가 사라져 **NLB가 고아로 남고 요금이 계속 나간다**
 3. `eksctl delete cluster -f infra/eks/cluster.yaml` → 남은 로드밸런서·EBS 디스크가 없는지 조회
 
+**모니터링 (10-5b, 선택)** — aws-setup 다음에 `monitoring-setup.ps1 -Target aws`. aws-setup에 합치지 않은 이유: 모니터링 없이 앱만 띄울 때도 있어서.
+- 설정 = `values-local.yaml` 위에 `values-aws.yaml`(다른 것만): **node-exporter 켬**(EC2 노드 2대의 CPU·메모리·디스크 — 로컬은 WSL 때문에 끔) + 그 기본 규칙,
+  Prometheus 디스크 storageClassName gp3 (5Gi). 컨트롤 플레인 수집은 EKS도 관리형이라 계속 끔.
+- 스크립트 안전 확인: `Assert-EksContext`(aws-common) + StorageClass gp3 있음(없으면 PVC Pending → helm --wait 10분 실패) — 로컬 설정을 EKS에, 반대로 까는 사고 방지.
+- ⚠ **ECR 이미지가 10-1·10-3 이전 것**(관리 포트·업무 지표 없음, 2026-12-03 push) → 이번 aws-setup은 `-SkipBuild` 없이(다시 빌드·push).
+- teardown: 3단계에서 monitoring 네임스페이스가 있으면 `helm uninstall monitoring` → StatefulSet → PVC 삭제 후 PV 대기(PV 대기는 클러스터의 모든 PV를 보므로 빠뜨리면 5분 뒤 멈춤),
+  5단계 EBS 조회에 monitoring 네임스페이스 태그도.
+- 확인은 [design/monitoring.md](design/monitoring.md) 10-5b · manual-check 기록표 "AWS 모니터링 (10-5b)".
+
 ## 5. 비용·크레딧
 
 - 켜 둔 동안 시간당 약 $0.35~0.40 (시드니, 2026-11-29 추정 — 클러스터 $0.10 + 노드 2대(t3.large 기준 약 $0.21, m7i-flex.large는 조금 더) + NLB + 공인 IPv4(개당 $0.005) + 디스크). 3~4시간 쓰면 약 $1~1.5.
   24시간 켜 두면 약 한 달에 크레딧 소진.
 - ECR 저장은 월 수십 센트. 클러스터를 지운 뒤에는 ECR 이미지만 남는다.
+- 모니터링(10-5b)을 켜면 Prometheus 디스크 gp3 5Gi(월 약 $0.5 — 켜 둔 시간만큼)가 더해진다. 노드 수는 그대로(2대 안에 들어가게 요청을 작게).
 - 크레딧(2026-11-29 공식 문서): 무료 플랜은 6개월 또는 크레딧 소진 시 계정이 닫히고 90일 뒤 삭제. 유료 플랜으로 바꾸면 남은 크레딧은 그대로 적용, 소진 뒤 실제 요금, 되돌릴 수 없음.
   유료 플랜에서는 프로젝트마다 월 지출 한도(최소 $20, 닿으면 그달 프로젝트 정지). 크레딧 만료일은 FAQ에 6개월/12개월이 섞여 있음 → 콘솔 청구 화면에서 확인.
 - 청구 화면에서 사용량을 가끔 본다 (무료 플랜은 넘는 요금이 없는 대신 크레딧이 바닥나면 계정이 닫힌다).

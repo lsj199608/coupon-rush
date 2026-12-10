@@ -5,6 +5,7 @@
 $ClusterName  = 'coupon-rush'
 $Region       = 'ap-southeast-2'
 $Namespace    = 'coupon-rush'
+$MonitoringNamespace = 'monitoring'                # 10-5b monitoring-setup.ps1 -Target aws — teardown 이 이 디스크(EBS)도 지운다
 $DuckDnsName  = 'couponrush'                       # couponrush.duckdns.org — overlays/aws·certificate.yaml 과 같게
 $Domain       = "$DuckDnsName.duckdns.org"
 $AppImages    = @('coupon-api', 'llm-service', 'mcp-server', 'web-chat-service', 'coupon-batch')   # backend/{모듈}/Dockerfile

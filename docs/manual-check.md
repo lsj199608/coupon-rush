@@ -386,3 +386,17 @@ LLM 은 fake 그대로(H 제외). 클러스터 DB·Redis 는 compose 와 별개 
 | Grafana 우리 대시보드 2개 |✓ | 2026-12-09 브라우저, 패널마다 값 나옴 |
 | 차트 기본 대시보드 (Pod CPU·메모리) | 로컬 불가 | 2026-12-09 No data — Docker Desktop kubelet cAdvisor 가 Pod 단위 지표만(container 라벨 없음). Pod 단위는 Explore 쿼리로 확인, 기본 대시보드는 10-5b(EKS)에서 |
 | AppNoAvailablePods 실제 알림 |✓ | 2026-12-09 llm-service Recreate + 없는 이미지 → 가용 0 → 1분 뒤 firing → 6초 뒤 Alertmanager 도착(application=llm-service, critical) → 복구 후 해제. 되돌릴 땐 strategy 도 다시 patch(apply -k 로는 안 돌아옴) |
+
+**AWS 모니터링 (10-5b)** — aws-setup(이미지 다시 빌드, `-SkipBuild` 없이) → `monitoring-setup.ps1 -Target aws` → port-forward 같은 명령. 끝나면 aws-teardown. 설계는 [design/monitoring.md](design/monitoring.md) 10-5b
+
+| 항목 | 결과 (✓/✗) | 메모 |
+|---|---|---|
+| Pod 전부 Running (monitoring: operator·prometheus·alertmanager·grafana·ksm·node-exporter 2) | | |
+| Prometheus PVC Bound (gp3 5Gi) | | |
+| Targets: spring-apps 6개 UP (mcp-server 9082 포함 — NetworkPolicy 허용 규칙이 EKS 에서 실제로 통하는지) | | |
+| Targets: node-exporter 2개·kubelet·cAdvisor UP | | |
+| 차트 기본 대시보드 Pod CPU·메모리 (로컬에선 No data) | | |
+| 노드 대시보드 (node-exporter) — 노드 2대 메모리 여유 | | |
+| Grafana 우리 대시보드 2개 | | |
+| 알림 한 번 (AppNoAvailablePods, 10-5a 방법 — 되돌릴 때 strategy 도) | | |
+| teardown 후 EBS·로드밸런서·클러스터 0 (monitoring 디스크 포함) | | |

@@ -1,13 +1,15 @@
-﻿# 로컬 Kubernetes 에 모니터링 설치 (10-5a, 2026-12-08 결정: kube-prometheus-stack Helm). 여러 번 실행해도 된다(설정 바꾼 뒤 다시 실행 = 갱신).
-#   powershell -ExecutionPolicy Bypass -File infra/k8s/monitoring-setup.ps1
-#   먼저: 앱이 떠 있어야 수집할 것이 있다 (local-setup.ps1 → kubectl apply -k infra/k8s/overlays/local)
+﻿# Kubernetes 에 모니터링 설치 (10-5a 로컬 / 10-5b AWS, 2026-12-08 결정: kube-prometheus-stack Helm). 여러 번 실행해도 된다(설정 바꾼 뒤 다시 실행 = 갱신).
+#   로컬: powershell -ExecutionPolicy Bypass -File infra/k8s/monitoring-setup.ps1
+#   AWS : powershell -ExecutionPolicy Bypass -File infra/k8s/monitoring-setup.ps1 -Target aws   (values-local.yaml 위에 values-aws.yaml 을 덧붙임)
+#   먼저: 앱이 떠 있어야 수집할 것이 있다 (로컬 local-setup.ps1 → kubectl apply -k infra/k8s/overlays/local / AWS aws-setup.ps1)
 #   지우기: helm uninstall monitoring -n monitoring; kubectl delete -k infra/k8s/monitoring (데이터 PVC 는 남음 — kubectl delete pvc -n monitoring --all)
+#           AWS 는 aws-teardown.ps1 이 모니터링·PVC(EBS)까지 지운다
 #
 # 하는 일 (네임스페이스 monitoring)
 #   1. Secret grafana-admin      — infra/.env 의 GRAFANA_ADMIN_PASSWORD (compose 와 같은 값)
 #   2. Secret alertmanager-coupon-rush — infra/monitoring/alertmanager/alertmanager.yml 원본 (compose 와 같은 파일)
 #   3. ConfigMap coupon-rush-dashboards — infra/monitoring/grafana/dashboards/*.json 원본. 라벨 grafana_dashboard=1 → Grafana sidecar 가 읽음
-#   4. helm upgrade --install (values-local.yaml) — Prometheus Operator·Prometheus·Alertmanager·Grafana·kube-state-metrics + CRD
+#   4. helm upgrade --install (values-local.yaml [+ values-aws.yaml]) — Prometheus Operator·Prometheus·Alertmanager·Grafana·kube-state-metrics + CRD
 #   5. PrometheusRule coupon-rush — infra/monitoring/prometheus/rules/coupon-rush.rules.yml 원본을 감싼 것 (CRD 가 생긴 뒤라 helm 다음)
 #   6. kubectl apply -k infra/k8s/monitoring — PodMonitor (우리 앱 4개 수집)
 #
@@ -15,9 +17,14 @@
 # ⚠ 이 파일은 BOM 있는 UTF-8 로 저장한다 (PowerShell 5.1 은 BOM 이 없으면 한글을 ANSI 로 읽어 깨진다)
 # ⚠ 한글이 든 파일은 PowerShell 파이프(|)로 kubectl 에 넘기지 않는다 — 5.1 은 파이프에서 콘솔 인코딩으로 바꿔 한글이 ?로 깨진다.
 #    그래서 dry-run | apply 대신 "지우고 다시 만들기"로, PrometheusRule 은 UTF-8 임시 파일로 넘긴다
+param([ValidateSet('local', 'aws')] [string] $Target = 'local')
 $ErrorActionPreference = 'Stop'
 
-$namespace    = 'monitoring'
+# AWS 는 aws-setup/teardown 과 같은 안전 확인(AWS 로그인 + kubectl 이 EKS coupon-rush 인지)을 쓴다.
+# ⚠ 아래 변수보다 먼저 dot-source 한다 — PowerShell 변수 이름은 대소문자를 안 가려서 aws-common 의 $Namespace(coupon-rush)가 $namespace(monitoring)를 덮는다
+if ($Target -eq 'aws') { . (Join-Path $PSScriptRoot 'aws-common.ps1') }
+
+$namespace   = 'monitoring'
 $release      = 'monitoring'
 $chart        = 'prometheus-community/kube-prometheus-stack'
 $chartVersion = '94.5.0'      # 올릴 때: helm search repo prometheus-community/kube-prometheus-stack → 값 차이 확인(helm show values) 후 여기만 바꾼다
@@ -36,9 +43,15 @@ function Invoke-Native([string] $what, [scriptblock] $command) {
     if ($code -ne 0) { throw "$what 실패 (종료 코드 $code)" }
 }
 
-# 0. 로컬 클러스터인지 확인 — AWS(10-5b)는 따로 한다(요금·NetworkPolicy·저장소 클래스가 다름)
-$context = (kubectl config current-context).Trim()
-if ($context -ne 'docker-desktop') { throw "지금 kubectl 문맥이 '$context' 입니다. 로컬(docker-desktop)에서만 실행합니다: kubectl config use-context docker-desktop" }
+# 0. 고른 대상과 kubectl 이 가리키는 클러스터가 같은지 — 로컬 설정을 EKS 에(또는 반대로) 까는 사고를 막는다
+if ($Target -eq 'aws') {
+    $null = Assert-EksContext
+    # Prometheus PVC 가 gp3 를 이름으로 찾는다(values-aws.yaml) — overlays/aws 를 안 깔았으면 PVC 가 Pending 이 되어 helm --wait 가 10분 뒤 실패한다
+    if (-not (kubectl get storageclass gp3 --ignore-not-found -o name)) { throw 'StorageClass gp3 가 없습니다. 먼저 aws-setup.ps1 (overlays/aws 적용)' }
+} else {
+    $context = (kubectl config current-context).Trim()
+    if ($context -ne 'docker-desktop') { throw "지금 kubectl 문맥이 '$context' 입니다. 로컬은 docker-desktop 에서만 실행합니다 (kubectl config use-context docker-desktop). EKS 면 -Target aws" }
+}
 
 # .env 에서 Grafana 비밀번호 (local-setup.ps1 과 같은 읽기 규칙)
 if (-not (Test-Path $envFile)) { throw "infra/.env 가 없습니다 (infra/.env.example 을 복사해 값을 채우세요)" }
@@ -79,8 +92,10 @@ Invoke-Native '대시보드 폴더' { kubectl annotate configmap coupon-rush-das
 # 5. Helm 차트 — 저장소가 없으면 추가. --wait: Pod 가 준비될 때까지 기다림(이미지 첫 내려받기는 몇 분)
 Invoke-Native 'helm 저장소 추가' { helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update }
 Invoke-Native 'helm 저장소 갱신' { helm repo update prometheus-community }
-$values = Join-Path $k8sDir 'monitoring/values-local.yaml'
-Invoke-Native 'helm 설치' { helm upgrade --install $release $chart --version $chartVersion -n $namespace -f $values --wait --timeout 10m }
+# AWS 는 로컬 값 위에 다른 것만 덧붙인다(뒤 -f 가 이김) — 두 파일이 같은 설정을 따로 들고 있다가 어긋나지 않게
+$valueArgs = @('-f', (Join-Path $k8sDir 'monitoring/values-local.yaml'))
+if ($Target -eq 'aws') { $valueArgs += @('-f', (Join-Path $k8sDir 'monitoring/values-aws.yaml')) }
+Invoke-Native 'helm 설치' { helm upgrade --install $release $chart --version $chartVersion -n $namespace @valueArgs --wait --timeout 10m }
 
 # 6. 우리 알림 규칙 — 원본 파일(groups: ...)을 PrometheusRule 의 spec 아래로 들여쓴다. UTF-8(BOM 없음) 임시 파일로 apply
 $rulesFile = Join-Path $monitoring 'prometheus/rules/coupon-rush.rules.yml'
@@ -104,7 +119,7 @@ try {
 Invoke-Native 'PodMonitor 적용' { kubectl apply -k (Join-Path $k8sDir 'monitoring') }
 
 Write-Host ''
-Write-Host "모니터링 설치 완료 (네임스페이스 $namespace). 화면은 port-forward 로만 연다(게이트웨이에 안 붙임):"
+Write-Host "모니터링 설치 완료 ($Target, 네임스페이스 $namespace). 화면은 port-forward 로만 연다(게이트웨이에 안 붙임):"
 Write-Host '  Grafana      : kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80                      → http://localhost:3000 (admin / GRAFANA_ADMIN_PASSWORD)'
 Write-Host '  Prometheus   : kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090      → http://localhost:9090 (Status → Targets)'
 Write-Host '  Alertmanager : kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 9093    → http://localhost:9093'
