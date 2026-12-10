@@ -391,12 +391,12 @@ LLM 은 fake 그대로(H 제외). 클러스터 DB·Redis 는 compose 와 별개 
 
 | 항목 | 결과 (✓/✗) | 메모 |
 |---|---|---|
-| Pod 전부 Running (monitoring: operator·prometheus·alertmanager·grafana·ksm·node-exporter 2) | | |
-| Prometheus PVC Bound (gp3 5Gi) | | |
-| Targets: spring-apps 6개 UP (mcp-server 9082 포함 — NetworkPolicy 허용 규칙이 EKS 에서 실제로 통하는지) | | |
-| Targets: node-exporter 2개·kubelet·cAdvisor UP | | |
-| 차트 기본 대시보드 Pod CPU·메모리 (로컬에선 No data) | | |
-| 노드 대시보드 (node-exporter) — 노드 2대 메모리 여유 | | |
-| Grafana 우리 대시보드 2개 | | |
-| 알림 한 번 (AppNoAvailablePods, 10-5a 방법 — 되돌릴 때 strategy 도) | | |
-| teardown 후 EBS·로드밸런서·클러스터 0 (monitoring 디스크 포함) | | |
+| Pod 전부 Running (monitoring: operator·prometheus·alertmanager·grafana·ksm·node-exporter 2) |✓ | 2026-12-10 |
+| Prometheus PVC Bound (gp3 5Gi) |✓ | 2026-12-10 |
+| Targets: spring-apps 6개 UP (mcp-server 9082 포함 — NetworkPolicy 허용 규칙이 EKS 에서 실제로 통하는지) |✓ | 2026-12-10 Target health 의 coupon-rush-apps 묶음 6개 UP (NetworkPolicy 허용 규칙 EKS 에서 동작) |
+| Targets: node-exporter 2개·kubelet·cAdvisor UP |✓ | 2026-12-10 |
+| 차트 기본 대시보드 Pod CPU·메모리 (로컬에선 No data) |✓ | 2026-12-10 EKS 에서는 값 나옴 — 로컬 No data 는 Docker Desktop cAdvisor 한계로 확정 |
+| 노드 대시보드 (node-exporter) — 노드 2대 메모리 여유 |✓ | 2026-12-10 Node Exporter / Nodes 노드 2대 값 나옴 (동작 확인만, 숫자 기록 안 함) |
+| Grafana 우리 대시보드 2개 |✓ | 2026-12-10 사이트 사용 후 서비스 개요·업무 지표 값 나옴 |
+| 알림 한 번 (AppNoAvailablePods, 10-5a 방법 — 되돌릴 때 strategy 도) |✓ | 2026-12-10 llm-service :nope → 06:00:43 UTC firing → Alertmanager 도착(API 확인, AppDown 도 함께, 억제 없음) → 되돌린 뒤 해제. 메모: 처음에 화면에서 못 찾음 — Grafana 의 Alerting 메뉴가 아니라 localhost:9093 을 봐야 함 |
+| teardown 후 EBS·로드밸런서·클러스터 0 (monitoring 디스크 포함) |✓ | 2026-12-10 aws CLI 조회: EKS·eksctl 스택·EC2·EBS·로드밸런서·EIP·NAT·VPC·ENI 0, kubectl 문맥 docker-desktop. 남은 것 ECR 6개(의도) |

@@ -5,7 +5,7 @@
 > 2026-12-07 CLAUDE.md에서 옮긴 기록이다 (글은 그대로, 제목 단계만 조정). 규칙·명령·주의사항 요약은 CLAUDE.md에 있다.
 
 ## 진행 기록 (10-1 ~ 10-5)
-- [ ] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가) ← 10-1~10-4 완료(compose), 남은 것 10-5. 제안 순서(한 번에 하나):
+- [x] 10. 모니터링 — Prometheus + Grafana (2026-12-04 추가, **2026-12-10 완료**) — 10-1~10-4 compose, 10-5a 로컬 Kubernetes, 10-5b AWS EKS. 제안 순서(한 번에 하나):
   - [x] 10-1) 앱 4개 지표 내보내기 (2026-12-05): micrometer-registry-prometheus(runtimeOnly) + /actuator/prometheus 를 **관리 포트**에만 —
         서비스 포트 + 1000(coupon-api 9080, llm-service 9081, mcp-server 9082, web-chat-service 9083). 게이트웨이·Service는 서비스 포트만 연결 →
         경로 규칙과 무관하게 밖에서 안 닿음. exposure = health, prometheus만(env·heapdump 등 안 열림), 공통 태그 application={앱 이름}.
@@ -81,7 +81,7 @@
         다시 켜면 37초 뒤 양쪽에서 해제. 메모: 로컬은 bootRun 안 한 앱이 늘 AppDown 으로 뜬다(정상). 클러스터(10-5)에서는 mcp-server 제외를 풀 것
         업무 알림 재현: llm-service 를 끈 채 자연어 검색 4번(POST /api/coupons/search, 공개) → 15초 뒤 TIMEOUT 4 → 58초 뒤 LlmTimeoutsFrequent firing.
         건수 요약은 {{ printf `%.0f` $value }} — increase() 가 구간 끝을 추정해 "4.035건"처럼 나와서. 템플릿 안 따옴표는 백틱(YAML 큰따옴표와 충돌)
-  - [ ] 10-5) 클러스터에 모니터링 올리기 ← 10-5a 완료, **다음 10-5b**. compose 의 Prometheus·Grafana·Alertmanager 를 Kubernetes 안으로.
+  - [x] 10-5) 클러스터에 모니터링 올리기 (10-5a 2026-12-09, 10-5b 2026-12-10 완료). compose 의 Prometheus·Grafana·Alertmanager 를 Kubernetes 안으로.
         **2026-12-08 결정**: ① 설치 = **kube-prometheus-stack Helm**(실무에서 가장 흔한 방식 — 처음 제안은 직접 YAML 이었으나 사용자가 Helm 선택)
         ② kube-state-metrics 추가(차트에 포함) ③ 10-5a 로컬 Kubernetes 먼저 → 10-5b AWS 는 따로(ECR push·eksctl 은 요금 — 실행 전 확인).
         Helm 은 모니터링에만 쓴다 — 우리 앱·데이터 저장소는 그대로 Kustomize(base + overlays).
@@ -129,7 +129,7 @@
           결정: 로컬용 Pod 단위 대시보드는 만들지 않고 기록만, 기본 대시보드는 10-5b(EKS, containerd)에서 확인.
           **Grafana 재시작 (2026-12-09)**: 메모리 약 330Mi / 제한 384Mi 에서 응답이 느려져 liveness 실패로 재시작 → 그때 열어 둔 port-forward 는 끊긴 채 남아 브라우저가 계속 기다린다(다시 실행).
           Prometheus 조회를 스크립트로 할 땐 port-forward 대신 `kubectl get --raw "/api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=…"` 가 안정적.
-    - [ ] 10-5b) AWS — 10-5a 뒤. EKS 는 NetworkPolicy 를 지키므로 9082 허용 규칙 확인.
+    - [x] 10-5b) AWS (2026-12-10 완료) — 10-5a 뒤. EKS 는 NetworkPolicy 를 지키므로 9082 허용 규칙 확인.
           차트 기본 대시보드(Pod CPU·메모리)가 나오는지 확인 — 로컬 Docker Desktop 에선 cAdvisor 한계로 안 나옴(10-5a 로컬 한계)
           **2026-12-10 파일 작성 (배포 전)** — 2026-12-10 결정: node-exporter 켬.
           - infra/k8s/monitoring/values-aws.yaml: values-local.yaml **위에 덧붙이는 것**(helm -f 두 개, 뒤가 이김) — 같은 설정을 두 파일에 따로 두면 어긋나서 다른 것만 적는다.
@@ -143,4 +143,11 @@
           - 확인(배포 없이): helm template 로컬/AWS 비교 — AWS 만 node-exporter DaemonSet·storageClassName gp3·node 규칙, Watchdog·스케줄러 규칙은 둘 다 없음.
             스크립트 3개 구문 검사 통과(BOM 유지). **실제 동작은 클러스터를 만든 뒤** (manual-check 기록표 "AWS 모니터링 (10-5b)").
           - 실행 때 주의: ECR 이미지는 2026-12-03 것(10-1·10-3 전)이라 aws-setup 을 `-SkipBuild` 없이.
+          **실제 확인 2026-12-10 (EKS, manual-check 기록표 "AWS 모니터링 (10-5b)" 9개 모두 ✓ — 동작 확인만, 숫자는 기록 안 함)**:
+          eksctl create → aws-setup(이미지 다시 빌드) → monitoring-setup -Target aws → Pod·PVC(gp3) 정상, Target health 의 coupon-rush-apps 6개 UP(**mcp-server 9082 —
+          NetworkPolicy 허용 규칙이 EKS 에서 실제로 통함**), node-exporter 2·kubelet·cAdvisor UP, **차트 기본 Pod CPU·메모리 대시보드 값 나옴**(로컬 No data 는 Docker Desktop 한계로 확정),
+          Node Exporter / Nodes, 우리 대시보드 2개 값. 알림: llm-service :nope → 06:00:43 UTC AppNoAvailablePods firing → Alertmanager 도착(AppDown 도 함께 — Pod 가 없으면 수집 대상도 없어짐) → 되돌린 뒤 해제.
+          차트 기본 KubeCPUOvercommit 는 늘 firing(노드 2대라 한 대가 죽으면 CPU 요청을 못 담음 — 학습용 크기라 그대로 둠).
+          aws-teardown 후 aws CLI 조회: EKS·스택·EC2·EBS(monitoring 디스크 포함)·로드밸런서·EIP·NAT·VPC·ENI 0, 남은 것 ECR 만.
+          메모: 알림은 Grafana 의 Alerting 메뉴(Grafana 자체 알림)가 아니라 Alertmanager 화면 localhost:9093 에서 본다.
   - 2026-12-06 결정: compose 먼저(10-1~10-4 완료) → 클러스터는 10-5
