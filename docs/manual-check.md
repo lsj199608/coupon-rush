@@ -269,6 +269,22 @@ curl.exe -s -i http://localhost:8082/mcp -H $acc -H "Content-Type: application/j
 | N4 | 끝난 이벤트 상세 화면(관리자) | 결과 통계 링크 → N1 화면 |
 | N5 | 모바일 폭(기기 툴바) | 글자 겹침 없음 |
 
+### O. 쿠폰 벡터 저장 (7단계 E2 — 브라우저 + psql)
+
+준비: `infra/.env`에 `EMBEDDING_API_TOKEN`(README 2-6), compose + coupon-api bootRun + `npm run dev` + 임베딩 서비스
+(`cd embedding-service; python -m uv run embedding-service` → `curl.exe http://localhost:8085/readyz` 가 200), 관리자 로그인.
+벡터 보기: `docker exec coupon-rush-postgres psql -U coupon -d coupon_rush -c "SELECT coupon_id, model, vector_dims(embedding), updated_at FROM coupon_embeddings ORDER BY coupon_id DESC LIMIT 5"`
+
+| # | 하는 일 | 기대 결과 |
+|---|---|---|
+| O1 | coupon-api 기동 약 30초 뒤 위 psql | 기존 쿠폰이 모두 있음 (model `jhgan/ko-sroberta-multitask@8fca7c9`, 768). coupon-api 로그 "쿠폰 벡터 N개를 채웠습니다" |
+| O2 | 관리자 화면에서 설명까지 넣어 이벤트 생성 | 화면은 평소처럼 바로 "이벤트를 만들었어요" (벡터 계산을 기다리지 않음) |
+| O3 | 바로 psql | 방금 만든 쿠폰 ID 줄이 **1초 안에** 생김 (커밋 후 비동기 경로) |
+| O4 | 임베딩 서비스를 끄고(Ctrl+C) 이벤트 하나 더 생성 | 생성은 정상, coupon-api 로그에 "벡터를 만들지 못했습니다" WARN 한 줄, psql 에 그 쿠폰 줄 없음 |
+| O5 | 임베딩 서비스를 다시 켬 | **약 1분 안에** O4 쿠폰 줄이 생김 (채우기 스케줄러) |
+| O6 | O4~O5 동안 목록·상세·발급 | 평소처럼 동작 (임베딩 장애가 쿠폰 기능에 번지지 않음) |
+| O7 | `curl.exe -s http://localhost:9080/actuator/prometheus \| findstr coupon_embedding` | attempts create success ≥ 1·failure ≥ 1, backfill success ≥ 1, saved 값이 위 숫자와 맞음 |
+
 ---
 
 ## 3. 문제가 생겼을 때 볼 곳
@@ -339,6 +355,7 @@ LLM 은 fake 그대로(H 제외). 클러스터 DB·Redis 는 compose 와 별개 
 | K MCP 서버 ↔ Claude Code (K1~K9) |✓ | 2026-11-21 Bearer 연결로 도구 3개·로그아웃 토큰·헤더 없음·헤더 거절(401/400/200/403) 확인 |
 | L 이벤트 채팅 (L1~L11) |✓ | 2026-11-24 브라우저 창 2개(일반 + 시크릿, 다른 제공자). 티켓·송수신·도배 거절·지난 대화·비로그인 읽기·채팅 서버 재기동 후 자동 재연결·모바일 폭 |
 | N 결과 통계 화면 (N1~N5) |✓ | 2026-12-04 compose DB 이벤트 9·10·11(2026-11-07 집계), 브라우저(5173) |
+| O 쿠폰 벡터 저장 (O1~O7) | 예정 | **2026-12-12 사용자가 직접 확인 예정.** 2026-12-11 Claude 가 O1·O4~O6(채우기 경로)은 psql 로 확인, 화면 생성 → 즉시 저장(O2·O3)은 아직 |
 
 **로컬 Kubernetes (8-6)** — 5절 명령으로
 

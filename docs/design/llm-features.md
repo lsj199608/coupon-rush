@@ -208,3 +208,35 @@ MCP 클라이언트 ─ POST/GET /mcp (Streamable HTTP, 세션 헤더 Mcp-Sessio
 - 테스트(pytest 41개): test_api.py 30(가짜 모델 — 정상·접두어·인증 401·토큰을 본문보다 먼저·입력 400 9종·깨진 JSON·준비 전 503·연습 계산·읽기 실패 livez 503·500 형식·동시 16·관리 포트·지표 0부터·결과별 집계·서비스 포트에 지표 없음),
   test_embedder.py 11(실제 모델, `-m model` — 768·정규화·이름@버전·접두어 없음·같은 글 같은 값·빈칸 무관·128조각 자르기·검색어 5개 정답이 맨 위).
 - Windows 메모: HF 캐시가 심볼릭 링크를 못 써 경고(HF_HUB_DISABLE_SYMLINKS_WARNING=1로 끔) — 동작은 같고 복사본으로 저장.
+
+**쿠폰 벡터 저장 (E2, coupon-api)** — V13 coupon_embeddings, com.couponrush.search.embedding, coupon/CouponCreatedEvent
+```
+CouponService.create ─ (트랜잭션 안) CouponCreatedEvent 발행
+   └ CouponEmbeddingListener @TransactionalEventListener(AFTER_COMMIT) → 가상 스레드 → CouponEmbeddingService.embedCoupon
+CouponEmbeddingBackfillScheduler (1분, ShedLock "coupon-embedding-backfill") → backfill():
+   GET /internal/info(지금 모델·dim) → 벡터 없음 OR model ≠ 지금 모델인 쿠폰 32개씩(최대 10묶음) → POST /internal/embeddings → upsert
+```
+- coupon은 이벤트만 발행 — ArchUnit "쿠폰 패키지는 검색에 의존하지 않는다" 그대로. 발급 경로(coupon/issue) 변화 없음.
+- V13: coupon_id PK FK **ON DELETE CASCADE**(파생 데이터, 테스트 정리 순서 그대로), model VARCHAR(100)(이름@버전), embedding **vector(768)**, updated_at.
+  `CREATE EXTENSION IF NOT EXISTS vector` 를 마이그레이션에도 (테스트 DB·새 DB). 인덱스 없음(수십 개 — 전체 비교가 빠름).
+- 비동기 = 가상 스레드 직접(Thread.ofVirtual) — Executor Bean 을 등록하지 않으려고. 서버가 도중에 꺼지면 사라지지만 채우기가 다시.
+  관리자 응답은 기다리지 않는다(동기면 임베딩 서비스가 느릴 때 최대 3초 — "AI 쪽 문제가 핵심 기능에 번지지 않게").
+- 실패는 예외로 내보내지 않음: EmbeddingUnavailableException·DataAccessException → WARN + 지표. 그 사이 지워진 쿠폰(FK)은 건너뜀.
+- dim ≠ 768 이면 저장하지 않고 ERROR (표 크기 고정 → 크기가 다른 모델은 새 마이그레이션이 필요하다는 신호).
+- 쿠폰 글 = 이름 + "\n" + 설명(없으면 이름만) — 이름이 앞이라 128조각에서 잘려도 남는다. 쿠폰 수정 API가 없어 다시 계산 규칙은 수정 기능이 생길 때.
+- 저장은 JdbcTemplate(CouponEmbeddingRepository) — vector 를 JPA 로 쓰려면 Hibernate 추가 모듈, E3 검색도 `<=>` SQL. 벡터는 "[0.1,…]"::vector.
+  ddl-auto validate 는 엔티티 있는 표만 검사 → 영향 없음.
+- EmbeddingClient: RestClient + JdkClientHttpRequestFactory, 연결 1s·응답 3s, **HTTP/1.1 고정**(JDK 기본 HTTP/2 는 평문 http 에서 h2c 업그레이드를 시도해
+  본문 있는 POST 가 끊김 — 테스트에서 WireMock RST_STREAM 으로 발견, uvicorn 도 h2c 미지원). 응답 개수·크기 검사, 모든 실패 → EmbeddingUnavailableException.
+- 설정 app.embedding.{base-url = EMBEDDING_SERVICE_URL(기본 http://localhost:8085), token = EMBEDDING_API_TOKEN(비면 기능 전체 꺼짐), connect/read-timeout,
+  backfill.{enabled, initial-delay 30s, interval 1m, batch-size 32, max-batches-per-run 10, lock-at-least-for 50s, lock-at-most-for 5m}}.
+- 지표: coupon_embedding_attempts_total{trigger=create|backfill, result=success|failure}(호출 한 번 — create = 쿠폰 하나, backfill = 묶음 하나),
+  coupon_embedding_saved_total{trigger}(저장한 쿠폰 수). 기동 때 미리 생성.
+- embedding-service 에 `GET /internal/info` → {model, dim} 추가 (토큰 필요, 준비 전 503).
+- 테스트: EmbeddingClientTest 8(WireMock 단독 — 요청 모양·토큰·401/503·시간 초과·꺼짐·개수/크기 불일치·글 규칙·pgvector 형식),
+  CouponEmbeddingIntegrationTest 7(실제 Postgres + FakeEmbeddingServer — 생성 후 저장·실패해도 생성 성공 후 채우기·묶음 채우기·모델 교체 덮어쓰기·dim 불일치 거부·info 실패·토큰 없음),
+  CouponEmbeddingSchemaTest 4(768 저장·CASCADE·크기 거부·쿠폰당 한 줄). @IntegrationTest 에 FakeEmbeddingServer(WireMock 동적 포트, DynamicPropertyRegistrar 로 base-url,
+  요청 글 수만큼 결정적 벡터를 만드는 transformer) — 컨텍스트 하나를 공유한다. 전체 테스트 통과(coupon-api 356).
+- 실제 확인 (2026-12-11, compose + bootRun + uv run): 기동 38초 뒤 기존 로컬 쿠폰 7개 채움("쿠폰 벡터 7개를 채웠습니다", 768차원·모델 이름@버전) →
+  embedding-service 끈 채 쿠폰 추가 → 채우기 WARN 1줄, coupon-api readyz 200·조회 정상 → 다시 켜자 다음 주기(약 1분)에 채움. 지표 attempts backfill success 2·failure 1, saved 8.
+  pgvector 미리 보기(E3 쿼리): "치킨" → "치킨 두두두두" 0.814 1위, "커피" → "커피 50% 할인" 0.387 1위(설명이 길면 점수가 낮아짐 — E4 기준값에서).

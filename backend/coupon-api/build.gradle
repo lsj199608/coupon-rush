@@ -41,6 +41,8 @@ dependencies {
 	testImplementation 'org.testcontainers:junit-jupiter'
 	testImplementation 'org.testcontainers:postgresql'
 	testImplementation 'org.testcontainers:kafka'
+	// embedding-service(Python) 대신 HTTP 응답을 흉내 낸다 (7단계 E2) — llm-service·mcp-server 와 같은 버전
+	testImplementation 'org.wiremock:wiremock-standalone:3.9.2'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

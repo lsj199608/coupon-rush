@@ -158,6 +158,19 @@ app:
       request-timeout: 60s                        # 도구를 여러 번 부를 수 있어(C2) 검색보다 길다
       per-minute: 5                               # 회원별
       per-day: 50
+  embedding:                                      # 의미 검색용 쿠폰 벡터 (7단계 E2) — embedding-service(Python)를 HTTP 로 부른다
+    base-url: ${EMBEDDING_SERVICE_URL:http://localhost:8085}
+    token: ${EMBEDDING_API_TOKEN:}                # X-Internal-Token. 비우면 이 기능이 꺼진다 (호출 안 함, 스케줄러도 건너뜀)
+    connect-timeout: 1s
+    read-timeout: 3s                              # 32개 묶음이 약 0.6초
+    backfill:                                     # 벡터가 없거나 모델이 다른 쿠폰을 채운다 (기존 쿠폰·생성 직후 실패·모델 교체)
+      enabled: true
+      initial-delay: PT30S
+      interval: PT1M
+      batch-size: 32                              # embedding-service 한 번에 받는 최대 개수
+      max-batches-per-run: 10                     # 한 번 실행에 최대 320개
+      lock-at-least-for: PT50S                    # ShedLock — reconcile 의 설명과 같음, 주기보다 조금 짧게
+      lock-at-most-for: PT5M
   auth:
     cookie:
       # refresh token 쿠키의 Secure 속성. 로컬(http)에서는 false, HTTPS 배포 시 true

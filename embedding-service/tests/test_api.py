@@ -57,6 +57,24 @@ def test_max_batch_and_length_are_allowed(client: TestClient):
     assert len(res.json()["vectors"]) == 32
 
 
+def test_info_returns_model_and_dim(client: TestClient):
+    res = client.get("/internal/info", headers=AUTH)
+
+    assert res.status_code == 200
+    assert res.json() == {"model": "fake-model", "dim": 4}
+
+
+def test_info_needs_token(client: TestClient):
+    assert client.get("/internal/info").status_code == 401
+
+
+def test_info_is_503_before_model_ready(service):
+    res = TestClient(create_service_app(service, TOKEN)).get("/internal/info", headers=AUTH)
+
+    assert res.status_code == 503
+    assert res.json()["code"] == "MODEL_NOT_READY"
+
+
 # ---------- 인증 ----------
 
 @pytest.mark.parametrize("headers", [{}, {"X-Internal-Token": "wrong"}, {"X-Internal-Token": ""}])

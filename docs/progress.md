@@ -177,7 +177,13 @@
           테스트 pytest 41개 통과(API 30 가짜 모델, 실제 모델 11). 실제 실행: uv run → readyz 200(모델 1.5초), curl 정상 200·토큰 없음 401·빈 목록 400·
           관리 포트 health UP·지표 집계·서비스 포트 지표 404. HTTP 측정: 글 1개 중앙 26.6ms(p95 29ms), 32개 578ms, 메모리 584MB,
           "커피" → 아메리카노 0.512 > 스타벅스 0.417 > 라떼 0.412 > 노트북 0.236 > 러닝화 0.132 > 운동화 0.081
-    - [ ] E2) V13 coupon_embeddings + 생성 후 계산 + 채우기 스케줄러
+    - [x] E2) 쿠폰 벡터 저장 (2026-12-11): V13 coupon_embeddings(vector(768), 쿠폰 CASCADE), coupon은 CouponCreatedEvent만 발행 →
+          search/embedding 이 커밋 후 가상 스레드로 계산, 1분 채우기 스케줄러(ShedLock, 없음·모델 다름 32개씩), embedding-service GET /internal/info 추가,
+          토큰 없으면 기능 꺼짐, 새 env EMBEDDING_SERVICE_URL. 테스트 중 버그 수정: JDK HttpClient HTTP/1.1 고정(h2c 업그레이드로 POST 끊김).
+          테스트: 새 19개(클라이언트 8·통합 7·스키마 4) + 전체 통과(coupon-api 356, llm-service 104, mcp-server 29, web-chat 84, batch 10, Python 44).
+          실제 확인: 기존 로컬 쿠폰 7개 기동 38초 뒤 채움, embedding-service 끈 동안 WARN만·coupon-api 정상 → 다시 켜자 1분 안에 채움, 지표 확인.
+          관리자 화면 생성 → 즉시 저장 경로는 아직 브라우저로 안 봄(통합 테스트가 실제 Postgres로 확인).
+          **⏳ 2026-12-12 사용자가 직접 확인 예정 — docs/manual-check.md "O. 쿠폰 벡터 저장"(O1~O7), 결과는 기록표 O 줄에.**
     - [ ] E3) 검색 하이브리드 + 임베딩 장애 시 지금 검색 그대로
     - [ ] E4) 평가 세트로 기준값 정하기
     - [ ] E5) Dockerfile(모델 미리 넣기)·compose·k8s·모니터링·문서·수동 확인

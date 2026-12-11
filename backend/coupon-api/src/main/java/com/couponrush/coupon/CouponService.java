@@ -8,6 +8,7 @@ import com.couponrush.coupon.search.CouponSpecifications;
 import com.couponrush.coupon.stock.RedisCouponStock;
 import com.couponrush.global.error.BusinessException;
 import com.couponrush.global.error.ErrorCode;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -30,13 +31,15 @@ public class CouponService {
     private final CouponRepository couponRepository;
     private final CouponIssueRepository couponIssueRepository;
     private final RedisCouponStock redisCouponStock;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     public CouponService(CouponRepository couponRepository, CouponIssueRepository couponIssueRepository,
-                         RedisCouponStock redisCouponStock, Clock clock) {
+                         RedisCouponStock redisCouponStock, ApplicationEventPublisher events, Clock clock) {
         this.couponRepository = couponRepository;
         this.couponIssueRepository = couponIssueRepository;
         this.redisCouponStock = redisCouponStock;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -84,6 +87,8 @@ public class CouponService {
      * 적재는 DB 커밋 "이후"에 한다: DB 가 원본이므로, 롤백된 쿠폰의 재고가 Redis 에 남는 일이 없게 하기 위함.
      * 적재가 실패하면 쿠폰은 만들어진 상태로 예외가 나간다 → POST /api/admin/coupons/{id}/stock/sync 로 다시 적재.
      * (발급 방식이 DB 계열이어도 적재해 둔다 → 설정만 바꿔 Redis 방식으로 전환할 수 있게)
+     * <p>
+     * CouponCreatedEvent 도 발행한다 — 받는 쪽(의미 검색 벡터)은 커밋 후 따로 처리하고, 실패해도 생성 결과에 영향이 없다.
      */
     @Transactional
     public Coupon create(CouponCreateRequest request) {
@@ -96,6 +101,7 @@ public class CouponService {
                 redisCouponStock.load(coupon, List.of());
             }
         });
+        events.publishEvent(new CouponCreatedEvent(coupon.getId()));
         return coupon;
     }
 

@@ -282,7 +282,13 @@ http://localhost:5173 에 접속합니다. 프론트엔드에는 환경변수가
 
 글을 벡터(숫자 768개)로 바꾸는 Python 서비스입니다 (의미 검색 — "커피"로 "아메리카노 쿠폰" 찾기, 7단계 E).
 모델 `jhgan/ko-sroberta-multitask`를 **ONNX Runtime으로 직접** 돌립니다(PyTorch 없음). 처음 실행할 때 모델 약 420MB를 Hugging Face 캐시
-(`%USERPROFILE%\.cache\huggingface`)에 받습니다. 지금은 혼자 동작만 하고, coupon-api 연결은 다음 작업(E2)입니다.
+(`%USERPROFILE%\.cache\huggingface`)에 받습니다.
+
+coupon-api는 이 서비스로 **쿠폰마다 벡터를 만들어 `coupon_embeddings` 표에 저장**합니다(E2). 검색에 쓰는 건 다음 작업(E3)입니다.
+- 쿠폰을 만들면 커밋 직후 따로(가상 스레드) 계산 — 관리자 응답은 기다리지 않습니다.
+- 1분마다 채우기: 벡터가 없거나 모델이 다른 쿠폰을 채웁니다 (기존 쿠폰, 서비스가 꺼져 있던 동안 만든 쿠폰, 모델 교체).
+- coupon-api의 `.env`에 같은 `EMBEDDING_API_TOKEN`이 없으면 이 기능은 꺼집니다 (embedding-service 없이 지금처럼 개발 가능).
+- 확인: `docker exec coupon-rush-postgres psql -U coupon -d coupon_rush -c "SELECT coupon_id, model, vector_dims(embedding) FROM coupon_embeddings"`
 
 준비: `infra/.env`에 `EMBEDDING_API_TOKEN` (없으면 뜨지 않음). 값은 암호용 난수 — 아래 명령 출력(16진수 64자)을 그대로 넣습니다.
 다른 토큰(`MCP_SERVICE_TOKEN`, `INTERNAL_API_TOKEN`)과 다른 값을 쓰세요.
@@ -359,7 +365,8 @@ python -m uv run pytest -m "not model"      # 실제 모델 없이 API 규칙만
 | `MCP_SERVICE_TOKEN` | (없음 = 꺼짐) | 챗봇 서버(llm-service) → mcp-server 서비스 인증 값(`X-Mcp-Service-Token`). **비밀값**, mcp-server·llm-service가 같은 값을 읽음. 없으면 챗봇 질문이 실패(LLM_UNAVAILABLE). 사람이 Claude Code로 쓸 때는 필요 없음 |
 | `MCP_SERVER_URL` | `http://localhost:8082/mcp` | 챗봇(llm-service)이 도구를 부르는 mcp-server 주소 |
 | `INTERNAL_API_TOKEN` | (없음 = 꺼짐) | mcp-server → coupon-api 내부 API(`/internal/**`) 인증 값(`X-Internal-Token`). **비밀값**, coupon-api·mcp-server가 같은 값을 읽음. `MCP_SERVICE_TOKEN`과 다르게 |
-| `EMBEDDING_API_TOKEN` | (없음) | coupon-api → embedding-service 인증 값(`X-Internal-Token`). **비밀값**. embedding-service는 비어 있으면 뜨지 않음. 위 두 토큰과 다르게 |
+| `EMBEDDING_API_TOKEN` | (없음 = 꺼짐) | coupon-api → embedding-service 인증 값(`X-Internal-Token`). **비밀값**, coupon-api·embedding-service가 같은 값을 읽음. embedding-service는 비어 있으면 뜨지 않고, coupon-api는 쿠폰 벡터 기능을 끔. 위 두 토큰과 다르게 |
+| `EMBEDDING_SERVICE_URL` | `http://localhost:8085` | coupon-api가 부르는 embedding-service 주소 |
 | `DUCKDNS_TOKEN` | (없음) | AWS 배포 때만. duckdns.org 로그인 화면의 token — `infra/k8s/aws-setup.ps1`이 `couponrush.duckdns.org`를 NLB IP로 갱신. **비밀값**, 앱·클러스터에는 넣지 않음 |
 | `GRAFANA_ADMIN_PASSWORD` | (없음) | 모니터링(10단계) Grafana 관리자(`admin`) 비밀번호. `--profile monitoring`일 때만 쓰고, 비어 있으면 Grafana가 뜨지 않음(기본 admin/admin 방지). 처음 만들 때만 적용 — 바꾸려면 화면에서 바꾸거나 `grafana-data` 볼륨 삭제. **비밀값** |
 

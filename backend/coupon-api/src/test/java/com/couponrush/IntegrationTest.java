@@ -30,9 +30,12 @@ import java.lang.annotation.Target;
         // 대조 점검 스케줄러는 끈다 (테스트는 CouponStockReconciler 를 직접 호출) — 백그라운드 실행이 테스트 데이터를 읽지 않게
         "app.coupon.reconcile.enabled=false",
         // LLM 타임아웃 정리 스케줄러도 끈다 (테스트는 LlmRequestTimeouts.sweep() 을 직접 호출)
-        "app.llm.timeout-sweep.enabled=false"
+        "app.llm.timeout-sweep.enabled=false",
+        // 쿠폰 벡터(7단계 E2): 켜 두고 가짜 embedding-service(FakeEmbeddingServer, WireMock)를 부른다. 채우기 스케줄러는 끈다 (backfill() 직접 호출)
+        "EMBEDDING_API_TOKEN=test-embedding-token",
+        "app.embedding.backfill.enabled=false"
 })
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, FakeEmbeddingServer.class})
 public @interface IntegrationTest {
 }

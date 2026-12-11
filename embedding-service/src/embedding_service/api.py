@@ -34,6 +34,11 @@ class EmbeddingRequest(BaseModel):
     kind: Literal["query", "passage"]
 
 
+class ModelInfo(BaseModel):
+    model: str
+    dim: int
+
+
 class EmbeddingResponse(BaseModel):
     model: str
     dim: int
@@ -83,6 +88,14 @@ def create_service_app(service: EmbeddingService, api_token: str) -> FastAPI:
         metrics.requests.labels(outcome="success").inc()
         embedder = service.embedder
         return EmbeddingResponse(model=embedder.model_name, dim=embedder.dim, vectors=vectors)
+
+    @app.get("/internal/info")
+    def info() -> ModelInfo:
+        # coupon-api 채우기 스케줄러가 "지금 모델"을 묻는다 → 저장된 벡터의 model 과 다르면 다시 계산
+        embedder = service.embedder
+        if service.state is not ModelState.READY or embedder is None:
+            raise ModelNotReadyError()
+        return ModelInfo(model=embedder.model_name, dim=embedder.dim)
 
     @app.get("/livez")
     def livez():

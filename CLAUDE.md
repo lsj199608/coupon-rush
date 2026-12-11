@@ -58,6 +58,7 @@ coupon-api ─ Kafka llm-requests / llm-chatbot-requests ─▶ llm-service ─ 
 llm-service(챗봇) ─▶ mcp-server ─▶ coupon-api (공개 REST + /internal/**)
 coupon-api ─ Redis 티켓 ─▶ web-chat-service ─ Redis pub/sub ─ web-chat-service(다른 서버)
 coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
+coupon-api ─ HTTP /internal/embeddings ─▶ embedding-service (쿠폰 생성 커밋 후 + 1분 채우기 → coupon_embeddings, 7단계 E)
 ```
 - 데이터 주인: coupon_rush = 쿠폰 도메인(coupon-api가 public 스키마·Flyway, coupon-batch는 batch 스키마 + 발급 표 읽기·통계 표 쓰기),
   web_chat = web-chat-service. llm-service·mcp-server는 DB 없음. **다른 서비스 데이터는 직접 읽지 않고 API·이벤트로만.**
@@ -146,6 +147,8 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
   Redis는 event:*, issue-request:*, refresh:*). 쿠폰 테스트는 ConcurrencyTestSupport.cleanUp 사용 —
   컨슈머가 남은 메시지를 처리할 때까지(PENDING 키가 없어질 때까지, 최대 15초) 기다린 뒤 지운다.
   챗봇이 있으면 chatbot_sessions → llm_requests → users 순서.
+- @IntegrationTest는 가짜 embedding-service(FakeEmbeddingServer, WireMock)를 함께 띄우고 쿠폰 벡터 기능을 켠다(채우기 스케줄러는 끔).
+  스텁이 없으면 404 → "임베딩 못 씀" WARN 만 남고 결과는 같다. coupon_embeddings 는 쿠폰 CASCADE 라 정리 순서에 안 넣어도 된다.
 - 비동기 결과는 Awaitility로 기다린다 (Thread.sleep 금지, 단 "두 번째 메시지가 처리될 시간" 같은 부정 검증은 예외).
 - 쿠폰 테스트에서 쿠폰을 만들 때는 ConcurrencyTestSupport.saveAndLoad/saveOpenCoupon으로 Redis에도 적재한다
   (IssueStrategy 파라미터 테스트에 REDIS가 포함되므로).
@@ -334,6 +337,7 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
 - STOMP preserveReceiveOrder: 인터셉터 예외를 Spring이 삼킨다 → ERROR 프레임을 직접 보내고 null 반환. 세션 여럿인 회원에게 broadcast 전송은 실패 (web-chat.md).
 - RedisMessageListenerContainer 기본 실행기는 메시지마다 새 스레드(순서 뒤섞임) → 단일 스레드. Executor를 Bean으로 등록하지 않는다 (web-chat.md).
 - Hikari connection-timeout은 ms 숫자("3s"는 기동 실패).
+- JDK HttpClient(RestClient JdkClientHttpRequestFactory)는 HTTP/1.1로 고정 — 기본 HTTP/2가 평문 http에서 h2c 업그레이드를 시도해 본문 있는 POST가 끊긴다(RST_STREAM) (llm-features.md).
 - @SpringBatchTest는 테스트 클래스의 "StepExecution을 돌려주는 메서드"를 호출한다 — 그런 도우미 금지 (batch.md).
 - @SpringBootTest는 지표 내보내기를 끈다 → @AutoConfigureObservability(tracing = false). 공유 registry의 Timer.max로 검증하지 말 것 (monitoring.md).
 - 프론트: Vite 프록시는 적은 순서대로 처음 맞는 규칙 → 좁은 경로(/api/web-chat/rooms)를 /api보다 먼저. vitest 4는 mockReset: true 필요 (frontend.md).
