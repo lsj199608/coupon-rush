@@ -28,6 +28,7 @@ Redis(원자적 재고 차감), Kafka(비동기 발급), 소셜 로그인(카카
 | Docker Desktop | 최신 | Postgres / Redis / Kafka 컨테이너, 백엔드 테스트(Testcontainers) |
 | Java (JDK) | 21 | 백엔드. Gradle은 `gradlew`가 내려받으므로 따로 설치하지 않음 |
 | Node.js | 20 이상 | 프론트엔드 |
+| Python + uv | 3.12 / 최신 | (선택) 임베딩 서비스 `embedding-service`. uv 설치: `python -m pip install --user uv` (실행은 `python -m uv …`) |
 
 ## 로컬 실행
 
@@ -277,6 +278,33 @@ http://localhost:5173 에 접속합니다. 프론트엔드에는 환경변수가
    docker exec coupon-rush-redis redis-cli GET "event:{1}:stock"   # {1} = 이벤트 ID, 총 수량과 같아야 함
    ```
 
+### 2-6. (선택, 개발 중) 임베딩 서비스: embedding-service (8085, Python)
+
+글을 벡터(숫자 768개)로 바꾸는 Python 서비스입니다 (의미 검색 — "커피"로 "아메리카노 쿠폰" 찾기, 7단계 E).
+모델 `jhgan/ko-sroberta-multitask`를 **ONNX Runtime으로 직접** 돌립니다(PyTorch 없음). 처음 실행할 때 모델 약 420MB를 Hugging Face 캐시
+(`%USERPROFILE%\.cache\huggingface`)에 받습니다. 지금은 혼자 동작만 하고, coupon-api 연결은 다음 작업(E2)입니다.
+
+준비: `infra/.env`에 `EMBEDDING_API_TOKEN` (없으면 뜨지 않음). 값은 암호용 난수 — 아래 명령 출력(16진수 64자)을 그대로 넣습니다.
+다른 토큰(`MCP_SERVICE_TOKEN`, `INTERNAL_API_TOKEN`)과 다른 값을 쓰세요.
+
+```powershell
+$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | % { $_.ToString('x2') })
+# 출력 예: 3f9a…(64자) → infra/.env 에  EMBEDDING_API_TOKEN=3f9a…
+```
+
+```powershell
+cd embedding-service
+python -m uv run embedding-service          # 서비스 8085, 관리 9085. 모델을 다 읽으면 /readyz 200 (몇 초)
+python -m uv run pytest                     # 테스트 전체 (실제 모델 포함)
+python -m uv run pytest -m "not model"      # 실제 모델 없이 API 규칙만 (1초)
+```
+
+| 경로 | 설명 |
+|---|---|
+| `POST :8085/internal/embeddings` | `{"texts":["커피"],"kind":"query"}` → `{"model","dim":768,"vectors":[[…]]}`. 헤더 `X-Internal-Token` 필수. 글 1~32개, 각 1~1000자. `kind`는 `query`(검색어) \| `passage`(쿠폰 글) |
+| `GET :8085/livez`, `/readyz` | 모델을 읽는 중이면 readyz 503 |
+| `GET :9085/actuator/health`, `/actuator/prometheus` | 다른 앱과 같은 관리 경로 |
+
 ## 환경변수
 
 모두 `infra/.env`에 둡니다. **선택** 항목은 줄을 아예 쓰지 않으면 기본값이 적용됩니다.
@@ -331,6 +359,7 @@ http://localhost:5173 에 접속합니다. 프론트엔드에는 환경변수가
 | `MCP_SERVICE_TOKEN` | (없음 = 꺼짐) | 챗봇 서버(llm-service) → mcp-server 서비스 인증 값(`X-Mcp-Service-Token`). **비밀값**, mcp-server·llm-service가 같은 값을 읽음. 없으면 챗봇 질문이 실패(LLM_UNAVAILABLE). 사람이 Claude Code로 쓸 때는 필요 없음 |
 | `MCP_SERVER_URL` | `http://localhost:8082/mcp` | 챗봇(llm-service)이 도구를 부르는 mcp-server 주소 |
 | `INTERNAL_API_TOKEN` | (없음 = 꺼짐) | mcp-server → coupon-api 내부 API(`/internal/**`) 인증 값(`X-Internal-Token`). **비밀값**, coupon-api·mcp-server가 같은 값을 읽음. `MCP_SERVICE_TOKEN`과 다르게 |
+| `EMBEDDING_API_TOKEN` | (없음) | coupon-api → embedding-service 인증 값(`X-Internal-Token`). **비밀값**. embedding-service는 비어 있으면 뜨지 않음. 위 두 토큰과 다르게 |
 | `DUCKDNS_TOKEN` | (없음) | AWS 배포 때만. duckdns.org 로그인 화면의 token — `infra/k8s/aws-setup.ps1`이 `couponrush.duckdns.org`를 NLB IP로 갱신. **비밀값**, 앱·클러스터에는 넣지 않음 |
 | `GRAFANA_ADMIN_PASSWORD` | (없음) | 모니터링(10단계) Grafana 관리자(`admin`) 비밀번호. `--profile monitoring`일 때만 쓰고, 비어 있으면 Grafana가 뜨지 않음(기본 admin/admin 방지). 처음 만들 때만 적용 — 바꾸려면 화면에서 바꾸거나 `grafana-data` 볼륨 삭제. **비밀값** |
 
@@ -341,6 +370,7 @@ http://localhost:5173 에 접속합니다. 프론트엔드에는 환경변수가
 ```powershell
 cd backend;  .\gradlew test        # 모든 모듈. Testcontainers 로 Postgres/Redis/Kafka 를 따로 띄움 (Docker 실행 필요, .env 불필요)
 cd frontend; npm test              # Vitest + React Testing Library
+cd embedding-service; python -m uv run pytest   # Python 임베딩 서비스 (처음엔 모델 약 420MB 다운로드)
 cd frontend; npm run build         # 타입 검사 + 프로덕션 빌드
 cd backend;  .\gradlew :coupon-api:benchmark   # (선택) 방식별 성능 측정, 약 12분 → coupon-api/build/benchmark/*.md
 ```
@@ -460,6 +490,7 @@ backend/   Gradle 멀티모듈 루트
   libs/llm-contract/  두 서비스가 주고받는 Kafka 메시지 계약
   libs/web-chat-contract/  coupon-api ↔ web-chat-service 채팅 연결 티켓 계약 (Redis 키·값 모양)
 frontend/  React (src/{api, hooks, components, pages, auth, utils}), Dockerfile + nginx/ (이미지용 Nginx 설정)
+embedding-service/  Python(uv) 임베딩 서비스 — 글 → 벡터 (ko-sroberta, ONNX Runtime, DB 없음)
 infra/     docker-compose.yml, .env.example, postgres/ (초기화 스크립트: pgvector, web_chat 데이터베이스, coupon_batch 계정),
            monitoring/ (Prometheus 수집 설정, Grafana 데이터 소스·대시보드 JSON — 10단계)
 docs/      동시성·Redis·Kafka 설계와 측정 기록

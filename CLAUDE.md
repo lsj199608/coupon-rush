@@ -20,6 +20,8 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 - LLM: Anthropic 공식 Java SDK (com.anthropic:anthropic-java, llm-service에만). 처음엔 Spring AI 예정이었으나 7단계에서 변경 —
   구조화된 출력·거절(stop_reason=refusal)·사용 토큰·상태코드별 예외를 SDK가 그대로 제공해 재시도·서킷·예산 판정이 정확해서
 - 모니터링(10단계): Micrometer + Prometheus + Grafana + Alertmanager
+- 임베딩(7단계 E, 2026-12-11): **Python 3.12 + uv**, FastAPI, ONNX Runtime 직접(sentence-transformers·PyTorch 없음), 모델 jhgan/ko-sroberta-multitask(768차원) —
+  e5-small·e5-base·ko-sroberta를 같은 검색어로 비교해 선택(docs/design/llm-features.md). 벡터 저장·검색은 coupon-api의 pgvector
 
 ### 단계
 1 뼈대 + compose → 2 소셜 로그인 + JWT → 3 쿠폰 발급 API(DB) → 4 Redis 재고 차감 → 5 Kafka 비동기 → 6 React 화면 →
@@ -40,6 +42,7 @@ Redis, 메시지큐, 소셜 로그인, LLM 기능을 단계적으로 적용하�
 | backend/coupon-batch | 끝난 이벤트 결과 집계(Spring Batch), 실행 → 종료 프로세스 | 없음 |
 | backend/libs/llm-contract | coupon-api ↔ llm-service Kafka 메시지 계약 (순수 Java) | |
 | backend/libs/web-chat-contract | 채팅 티켓 Redis 키 규칙·값 (coupon-api ↔ web-chat-service) | |
+| embedding-service/ | Python(uv) 임베딩 서비스 — 글 → 벡터만, DB 없음. coupon-api만 부름(X-Internal-Token = EMBEDDING_API_TOKEN) | 8085 / 9085 |
 | frontend/ | React + Vite + TS (개발 서버 5173, 이미지는 Nginx 게이트웨이) | 5173 |
 | infra/ | docker-compose.yml, .env(.example), postgres/(초기화 스크립트), k8s/(base, overlays/local·aws, 스크립트), eks/, monitoring/ | |
 | docs/ | 진행 상황·설계 메모·실험 기록 (아래 문서 지도) | |
@@ -73,7 +76,7 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
 | [docs/concurrency-notes.md](docs/concurrency-notes.md) | 발급 방식·동시성 실험·측정 결과 (단계마다 결과 추가) |
 | [docs/design/auth.md](docs/design/auth.md) | coupon-api auth/·user/·SecurityConfig, 프론트 auth/·api/client.ts·tokenStore |
 | [docs/design/llm.md](docs/design/llm.md) | libs/llm-contract, coupon-api llm/, llm-service 전반(처리기·Anthropic·캐시·예산) |
-| [docs/design/llm-features.md](docs/design/llm-features.md) | 자연어 검색(search/, FakeEventSearch), 챗봇(chatbot/), mcp-server |
+| [docs/design/llm-features.md](docs/design/llm-features.md) | 자연어 검색(search/, FakeEventSearch), 의미 검색·embedding-service, 챗봇(chatbot/), mcp-server |
 | [docs/design/web-chat.md](docs/design/web-chat.md) | web-chat-service, libs/web-chat-contract, coupon-api webchat/(티켓) |
 | [docs/design/batch.md](docs/design/batch.md) | coupon-batch, 통계 표(V11)·배치 계정 권한(V12) |
 | [docs/design/frontend.md](docs/design/frontend.md) | frontend/ (화면 흐름·기능별 화면·폴링·테스트 메모) |
@@ -217,6 +220,8 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
 - MCP 서버 실행: `cd backend; .\gradlew :mcp-server:bootRun` → http://localhost:8082/mcp (coupon-api 8080이 떠 있어야 도구가 동작)
 - 채팅 서버 실행: `cd backend; .\gradlew :web-chat-service:bootRun` → ws://localhost:8083/ws/web-chat (Redis·Postgres의 web_chat 데이터베이스 필요 — 처음 한 번 README 2-3의 20-web-chat-db.sh. 보내기는 coupon-api 티켓으로 연결한 회원만, 화면은 이벤트 상세의 채팅 — Vite 프록시 경유)
   두 번째 서버: `.\gradlew :web-chat-service:bootRun --args="--server.port=8084"`
+- 임베딩 서비스 실행(선택, 7단계 E): `cd embedding-service; python -m uv run embedding-service` → 8085(관리 9085). infra/.env의 EMBEDDING_API_TOKEN 필요,
+  처음엔 모델 약 420MB를 Hugging Face 캐시에 받음. 테스트 `python -m uv run pytest` (실제 모델 없이: `-m "not model"`)
 - 결과 집계 배치 실행: `cd backend; .\gradlew :coupon-batch:bootRun --args="--targetDate=2026-11-07"` (인자 없으면 어제 KST, 다시 집계는 `--rerun`. COUPON_BATCH_DB_PASSWORD·coupon-api V12 필요)
 - 동기/비동기 바꾸기: `.env`에 `COUPON_ISSUE_MODE=sync` (기본 async) → bootRun 재시작
 - 실제 서버에서 방식 바꾸기(sync 모드일 때): `.env`에 `COUPON_ISSUE_STRATEGY=redis` 등 → bootRun 재시작
@@ -233,6 +238,7 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
   하나만: `.\gradlew :coupon-api:benchmark --tests "com.couponrush.coupon.AsyncIssueBenchmarkTest"`
   ⚠ AsyncIssueBenchmarkTest는 테스트용 브로커의 토픽 파티션을 6으로 늘린다 (benchmark JVM 안에서만, 컨테이너는 실행마다 새로 뜸)
 - 프론트 테스트 / 빌드: `npm test` / `npm run build` (tsc 타입 검사 + vite build)
+- 임베딩 서비스 테스트: `cd embedding-service; python -m uv run pytest` (Python 쪽은 Gradle과 따로 — `gradlew test`에 안 들어감)
 - 서비스 이미지 빌드(저장소 루트): `foreach ($m in 'coupon-api','llm-service','mcp-server','web-chat-service','coupon-batch') { docker build -f "backend/$m/Dockerfile" -t "coupon-rush/${m}:local" backend }`
   + `docker build -t coupon-rush/frontend:local frontend`
 
@@ -282,6 +288,7 @@ coupon-batch ─▶ Postgres coupon_rush (계정 coupon_batch)
 4. git config --global user.name / user.email 설정
 5. 확인: cd infra && docker compose up -d → cd ../backend && ./gradlew test (모든 모듈)
    프론트: Node.js 20 이상 설치 → cd frontend && npm install && npm test
+   임베딩 서비스(선택): Python 3.12 → `python -m pip install --user uv` → cd embedding-service && python -m uv run pytest
 6. 기존 로컬 DB가 Flyway 도입 전 것이면 위 "3. 코드 스타일과 규칙 > DB / Flyway"대로 정리
 7. 기존 compose 볼륨이면 초기화 스크립트를 직접 1회: `docker exec coupon-rush-postgres sh /docker-entrypoint-initdb.d/20-web-chat-db.sh` / `30-coupon-batch-db.sh`
 8. Kubernetes·AWS를 이 PC에서 처음 쓰면 docs/progress.md 8단계의 "다른 PC에서 시작할 때" 두 항목(.wslconfig·kubeadm, AWS CLI·DUCKDNS_TOKEN·인증서 백업)

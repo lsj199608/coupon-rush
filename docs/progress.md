@@ -169,6 +169,18 @@
     - [-] D5) **건너뜀 (2026-11-24 결정)** — 남은 수량 실시간 푸시(상세 3초 폴링 대체). 실무에서 흔한 방식은 폴링 + 짧은 캐시라서,
           8단계 배포 때 리버스 프록시(Nginx) 1초 캐시(proxy_cache_lock)로 대신한다 — 1만 명이 보고 있어도 coupon-api 조회는 이벤트당 초당 약 1번.
           최근 50개 Redis 보관은 D6(DB 조회)로 대신함 — 조회가 몰려 DB가 부담되면 그때 캐시로
+  - [ ] E. 의미 검색 — 임베딩 (2026-12-11 결정: 11단계보다 먼저, Python 새 모듈 embedding-service) — [design/llm-features.md](design/llm-features.md)의 "의미 검색 — 임베딩 (7단계 E)".
+        결정: 모델 jhgan/ko-sroberta-multitask(비교 측정으로 e5-small에서 변경) + ONNX Runtime 직접(PyTorch 없음), uv, 저장소 루트 폴더,
+        벡터는 coupon-api의 coupon_embeddings(pgvector, 쿠폰당 한 줄), 검색은 키워드 OR 뜻 유사도, 인증 EMBEDDING_API_TOKEN
+    - [x] E1) embedding-service (2026-12-11): FastAPI 서비스 8085 / 관리 9085, POST /internal/embeddings, 기동 후 뒤에서 모델 읽기(/readyz), 지표.
+          모델 비교(검색어 12개): e5-small 5/12 · e5-base 6/12 · **ko-sroberta 12/12**(메모리 579MB, 글 1개 21ms) → 교체, e5 캐시는 삭제.
+          테스트 pytest 41개 통과(API 30 가짜 모델, 실제 모델 11). 실제 실행: uv run → readyz 200(모델 1.5초), curl 정상 200·토큰 없음 401·빈 목록 400·
+          관리 포트 health UP·지표 집계·서비스 포트 지표 404. HTTP 측정: 글 1개 중앙 26.6ms(p95 29ms), 32개 578ms, 메모리 584MB,
+          "커피" → 아메리카노 0.512 > 스타벅스 0.417 > 라떼 0.412 > 노트북 0.236 > 러닝화 0.132 > 운동화 0.081
+    - [ ] E2) V13 coupon_embeddings + 생성 후 계산 + 채우기 스케줄러
+    - [ ] E3) 검색 하이브리드 + 임베딩 장애 시 지금 검색 그대로
+    - [ ] E4) 평가 세트로 기준값 정하기
+    - [ ] E5) Dockerfile(모델 미리 넣기)·compose·k8s·모니터링·문서·수동 확인
 - [x] 보안 업데이트 (2026-11-25): 프론트 npm audit 7건 → 0건 — axios 1.21.1, react-router-dom 7.18.7, vite 6.4.6, vitest 4.1.12 (아래 프론트 "테스트 메모")
 - [x] 보안 검사 (2026-11-26, docker scout — `docker scout cves fs://<bootJar>` / `docker scout quickview <이미지>`, Critical·High 기준)
       ① Gradle: Boot 3.5.16이 3.5.x 마지막 공개판이라 루트 build.gradle에서 버전만 덮어씀 — tomcat 10.1.55 → 10.1.62, jackson 2.21.4 → 2.21.9,

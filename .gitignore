@@ -29,6 +29,11 @@ node_modules/
 dist/
 *.local
 
+### Python (embedding-service) ###
+.venv/
+__pycache__/
+.pytest_cache/
+
 ### OS ###
 .DS_Store
 Thumbs.db

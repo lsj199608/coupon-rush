@@ -155,4 +155,56 @@ MCP 클라이언트 ─ POST/GET /mcp (Streamable HTTP, 세션 헤더 Mcp-Sessio
   (키워드 → 도구 호출, 도구 결과 → 템플릿 답변). 도구 선택 품질·답변 자연스러움은 실제 키로 마지막에 확인.
 - 벡터 검색(pgvector 임베딩)은 보류: Anthropic에 임베딩 API가 없어 별도 제공자(Voyage 등)나 로컬 모델이 필요하고,
   이벤트 수가 적은 지금은 필터 추출로 충분. 의미 검색("커피 할인" → "아메리카노 쿠폰")이 필요해지면
-  필터로 좁히고 벡터 유사도로 정렬하는 하이브리드로 추가.
+  필터로 좁히고 벡터 유사도로 정렬하는 하이브리드로 추가. → 2026-12-11 착수: 아래 "의미 검색 — 임베딩 (7단계 E)"
+
+## 의미 검색 — 임베딩 (7단계 E, 2026-12-11~) — embedding-service/(Python), coupon-api search/(E2~)
+보류했던 벡터 검색을 로컬 임베딩 모델로 추가한다. "커피" → "아메리카노 쿠폰"처럼 글자가 달라도 뜻이 가까우면 찾는다.
+```
+관리자 쿠폰 생성 ─▶ coupon-api ─(커밋 후 비동기, HTTP)─▶ embedding-service ─▶ 벡터 → coupon_embeddings 저장   (E2)
+검색 결과 만들 때 ─▶ coupon-api ─(HTTP, 질문 1번)─▶ embedding-service ─▶ 질문 벡터                          (E3)
+                     └ SQL 하나: 조건(상태·기간·남은 수량) AND (키워드 일치 OR 뜻 거리 < 기준값), 가까운 순 50개
+```
+**결정 (2026-12-11)**
+- Python으로 새 기능: 기존 mcp-server를 옮기는 대신(잘 돌아가는 코드를 옮길 이유가 약함) 모델을 직접 돌리는 부분만 Python — "역할에 맞는 언어".
+  Anthropic에는 임베딩 API가 없어 로컬 모델 → API 키·요금 없음. 운영이라면 유료 임베딩 API(OpenAI·Cohere·Voyage 등)도 후보.
+- 실행 = **ONNX Runtime 직접** + tokenizers. sentence-transformers는 ONNX로 돌려도 PyTorch가 필수 의존이라 뺐다(이미지·메모리).
+  대신 sentence-transformers가 하던 ① 조각내기 ② 모델 통과 ③ 빈칸 뺀 평균(1_Pooling = mean) ④ 길이 1 정규화를 embedder.py가 직접 한다.
+- 패키지 도구 **uv** (lock 파일 = Gradle Wrapper 역할). 폴더는 저장소 루트(backend/는 Gradle 루트라 섞지 않음, frontend/와 같은 자리).
+- 벡터는 coupon-api Postgres의 **별도 표** coupon_embeddings(쿠폰당 한 줄). 쿠폰 글은 거의 안 바뀌므로 만들 때 1번 계산 →
+  검색 때는 질문만 모델에 넣고 비교는 DB 쿼리 하나(pgvector). 모델을 바꾸면 이 표만 다시 채운다(model 열 = 이름@버전).
+- 검색 = 키워드 OR 뜻 유사도 + 가까운 순 정렬 (정렬만 바꾸면 키워드가 안 맞는 쿠폰은 여전히 안 나옴).
+- 인증 = 새 토큰 EMBEDDING_API_TOKEN (X-Internal-Token 헤더). 방향마다 다른 토큰 — 새도 그 구간만.
+
+**모델 선택 — 비교 측정 (2026-12-11, 같은 PC, 쿠폰 12개 × 검색어 12개, "정답 쿠폰들이 빠짐없이 맨 위에 오는가")**
+
+| | multilingual-e5-small (처음 고름) | multilingual-e5-base | **ko-sroberta-multitask (선택)** |
+|---|---|---|---|
+| 맞힌 검색어 | 5/12 | 6/12 | **12/12** |
+| 정답 − 오답 점수 차(평균) | −0.006 | −0.005 | **+0.153** |
+| 점수 범위 | 0.75~0.87 (몰림) | 0.74~0.86 | −0.03~0.70 (잘 벌어짐) |
+| 프로세스 메모리 | 843MB | 1,523MB | **579MB** |
+| 글 1개 / 32개 | 7.7ms / 236ms | 27ms / 1,244ms | 21ms / 574ms |
+| 모델 파일 · 차원 | 465MB · 384 | 1.1GB · 768 | 421MB · 768 |
+
+- e5는 "커피"에 아메리카노가 꼴찌(운동화보다 아래), "야식"에 제주 항공권 1위. 평균·정규화 코드 문제가 아님을 확인
+  (출력 last_hidden_state, 토큰 `<s> ▁que ry : ▁커피 </s>`, 빈칸 테스트 통과) — 작은 다국어 모델이 짧은 한국어 단어 뜻을 구분하지 못함.
+- ko-sroberta: 한국어 문장 유사도(KorNLI·KorSTS) 학습, 접두어 없음, 최대 128조각(쿠폰 설명 500자 중 뒤는 잘릴 수 있음 — 이름이 앞이라 검색 영향 작음).
+  **라이선스 표시 없음**(e5는 MIT) — 학습·포트폴리오 용도. 상업 서비스라면 확인 필요. 큰 후보(BGE-M3 등 2GB+)는 이 PC 메모리로 제외.
+- 12문항은 작은 시험 — E4에서 더 큰 평가 세트로 다시 확인하고 기준값을 정한다.
+
+**embedding-service (E1)** — 저장소 루트 embedding-service/, 서비스 8085 / 관리 9085 (8084는 채팅 두 번째 서버)
+- 구조: config.py(환경변수, ../infra/.env 읽기) · embedder.py(ModelSpec + OnnxEmbedder) · service.py(준비 상태·접두어·지표) · api.py(HTTP 입구) · metrics.py · main.py.
+  입구는 HTTP만, 업무는 service — 다른 모듈과 같은 규칙.
+- `POST /internal/embeddings` {texts 1~32개·각 1~1000자·공백만 X, kind query|passage} → {model "jhgan/ko-sroberta-multitask@8fca7c9", dim 768, vectors}.
+  에러 {"code","message"}: 400 INVALID_INPUT, 401 UNAUTHORIZED(본문을 읽기 전 미들웨어에서), 503 MODEL_NOT_READY, 500 INTERNAL_ERROR. 모르는 필드는 무시.
+- kind는 부르는 쪽이 고르고 접두어는 모델(ModelSpec.prefixes)이 정한다 — ko-sroberta는 없음, e5로 바꾸면 "query: "/"passage: ". coupon-api는 kind만 보낸다.
+- 모델·버전(커밋)은 코드(KO_SROBERTA)에 고정, 환경변수로 두지 않음(모델마다 토크나이저·빈칸 토큰·최대 길이·접두어가 달라 이름만 바꾸면 안 됨).
+- 기동하면 뒤에서 모델을 읽고 연습 계산 1번 → READY. 그 전엔 /readyz 503·요청 503, 읽기 실패면 /livez 503(Pod 재시작). 모델 읽기 약 1.5초(캐시 있을 때).
+- 서비스 포트는 메인 스레드 uvicorn, 관리 포트(/actuator/health·/actuator/prometheus — Spring 앱과 같은 경로라 수집 설정 재사용)는 daemon 스레드 uvicorn
+  (uvicorn은 메인 스레드에서만 종료 신호를 받음). 서비스 포트에 지표·문서(/docs) 없음.
+- 지표: embedding_requests_total{outcome=success|invalid|unauthorized|not_ready|error}, embedding_texts_total{kind}, embedding_duration_seconds{kind} — 기동 때 모든 값으로 미리 생성.
+  프로세스 메모리·CPU 지표는 Linux(컨테이너)에서만 값이 나온다.
+- EMBEDDING_API_TOKEN이 비면 기동 실패. 모델 파일은 Hugging Face 캐시(로컬 `%USERPROFILE%\.cache\huggingface`), 컨테이너는 E5에서 이미지에 미리 넣는다.
+- 테스트(pytest 41개): test_api.py 30(가짜 모델 — 정상·접두어·인증 401·토큰을 본문보다 먼저·입력 400 9종·깨진 JSON·준비 전 503·연습 계산·읽기 실패 livez 503·500 형식·동시 16·관리 포트·지표 0부터·결과별 집계·서비스 포트에 지표 없음),
+  test_embedder.py 11(실제 모델, `-m model` — 768·정규화·이름@버전·접두어 없음·같은 글 같은 값·빈칸 무관·128조각 자르기·검색어 5개 정답이 맨 위).
+- Windows 메모: HF 캐시가 심볼릭 링크를 못 써 경고(HF_HUB_DISABLE_SYMLINKS_WARNING=1로 끔) — 동작은 같고 복사본으로 저장.

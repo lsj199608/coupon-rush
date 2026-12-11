@@ -1,0 +1,33 @@
+[project]
+name = "embedding-service"
+version = "0.1.0"
+description = "Coupon Rush 임베딩 서비스 — 글을 벡터로 바꾼다 (ko-sroberta-multitask, ONNX Runtime)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.167.0",
+    "huggingface-hub>=2.7.0",
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
+    "prometheus-client>=0.26.0",
+    "tokenizers>=0.23.3",
+    "uvicorn>=0.56.0",
+]
+
+[project.scripts]
+embedding-service = "embedding_service.main:main"
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "model: 실제 모델을 쓰는 테스트 (처음 실행 때 약 420MB 다운로드). 빼고 돌리기: pytest -m \"not model\"",
+]
