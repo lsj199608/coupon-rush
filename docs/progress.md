@@ -196,6 +196,8 @@
       ② 이미지: redis 7.4-alpine(1C/6H, alpine zlib·openssl) → **8.12-alpine**(0C/4H). kafka 3.9.1(9C/85H, 오래된 JRE 기본 이미지)은 **3.9.x 유지 결정**
          (4.4.0은 2C/15H — 메이저 업그레이드라 보류, 8단계 이후 재검토). pgvector pg17(4C/30H) Critical은 전부 gosu(시작 때만 쓰는 Go 바이너리)의 Go stdlib — 새 이미지 없음, 관찰
       ③ Node.js: 이 PC v26.13.0 → 2026-11-10 보안 릴리스 v26.13.1 있음 → 사용자가 직접 업데이트
+- [x] 보안 점검 (2026-12-12): 프론트 npm audit High 1건(ws 8.22.1, jsdom 경유·테스트 전용 — pong 무제한 DoS) → `npm audit fix`로 ws 8.23.2, 0건.
+      Python 의존성(docker scout fs://embedding-service) 0건, bootJar 5개는 spring-webmvc 2C(위 ①, 영향 없음 재확인)뿐. 테스트 백엔드 630·프론트 175·Python 44 모두 통과
 - [x] 8. AWS + Kubernetes 배포 (2026-12-03 완료) — 2026-11-24 결정: Spring Batch보다 먼저, 먼저 로컬 Kubernetes(Docker Desktop)에서 끝까지 동작시킨다(8-0~8-6 완료).
       **2026-11-29 결정: EKS(시드니, 무료 플랜) + DuckDNS + NLB + cert-manager** — 결정·이유·비교·파일·실행 순서·비용은 **docs/aws-deploy.md**.
       데이터 저장소(2026-11-24 결정): Postgres·Redis·Kafka 모두 **클러스터 안**(StatefulSet + PersistentVolume) — 비용이 거의 안 늘고
