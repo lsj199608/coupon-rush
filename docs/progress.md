@@ -182,8 +182,7 @@
           토큰 없으면 기능 꺼짐, 새 env EMBEDDING_SERVICE_URL. 테스트 중 버그 수정: JDK HttpClient HTTP/1.1 고정(h2c 업그레이드로 POST 끊김).
           테스트: 새 19개(클라이언트 8·통합 7·스키마 4) + 전체 통과(coupon-api 356, llm-service 104, mcp-server 29, web-chat 84, batch 10, Python 44).
           실제 확인: 기존 로컬 쿠폰 7개 기동 38초 뒤 채움, embedding-service 끈 동안 WARN만·coupon-api 정상 → 다시 켜자 1분 안에 채움, 지표 확인.
-          관리자 화면 생성 → 즉시 저장 경로는 아직 브라우저로 안 봄(통합 테스트가 실제 Postgres로 확인).
-          **⏳ 2026-12-12 사용자가 직접 확인 예정 — docs/manual-check.md "O. 쿠폰 벡터 저장"(O1~O7), 결과는 기록표 O 줄에.**
+          수동 확인 O1~O7 통과 (2026-12-13, 브라우저 생성 → 0.26초 뒤 벡터 저장 포함) — docs/manual-check.md 기록표 O 줄.
     - [ ] E3) 검색 하이브리드 + 임베딩 장애 시 지금 검색 그대로
     - [ ] E4) 평가 세트로 기준값 정하기
     - [ ] E5) Dockerfile(모델 미리 넣기)·compose·k8s·모니터링·문서·수동 확인

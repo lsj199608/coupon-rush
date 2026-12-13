@@ -305,6 +305,10 @@ python -m uv run pytest                     # 테스트 전체 (실제 모델 �
 python -m uv run pytest -m "not model"      # 실제 모델 없이 API 규칙만 (1초)
 ```
 
+> 💡 시스템 Python이 없는 PC(`python`이 Microsoft Store 안내만 띄움)라도 `embedding-service\.venv`가 이미 있으면
+> `.\.venv\Scripts\embedding-service.exe` 로 바로 실행됩니다 — `.venv`는 uv가 받아 둔 Python(`%APPDATA%\uv\python`)을 씁니다.
+> 의존성을 바꿨거나 `.venv`가 없으면 Python 3.12를 설치하고 위 `uv run` 명령으로.
+
 | 경로 | 설명 |
 |---|---|
 | `POST :8085/internal/embeddings` | `{"texts":["커피"],"kind":"query"}` → `{"model","dim":768,"vectors":[[…]]}`. 헤더 `X-Internal-Token` 필수. 글 1~32개, 각 1~1000자. `kind`는 `query`(검색어) \| `passage`(쿠폰 글) |
