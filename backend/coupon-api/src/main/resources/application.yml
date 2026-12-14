@@ -163,6 +163,10 @@ app:
     token: ${EMBEDDING_API_TOKEN:}                # X-Internal-Token. 비우면 이 기능이 꺼진다 (호출 안 함, 스케줄러도 건너뜀)
     connect-timeout: 1s
     read-timeout: 3s                              # 32개 묶음이 약 0.6초
+    query-timeout: 1s                             # 검색어 벡터 (E3) — 사람이 기다리는 자리. 글 1개 약 0.03초, 넘으면 키워드 결과만
+    search:                                       # 뜻 검색 (7단계 E3) — 키워드 일치 OR 뜻 점수(1 − 코사인 거리) ≥ min-similarity
+      min-similarity: 0.35                        # 임시값, E4 평가 세트로 다시 정한다 ("커피" → "커피 50% 할인" 0.387, 노트북 0.24)
+      candidate-limit: 200                        # 가까운 쿠폰 후보 수 (상태·기간 조건은 그다음)
     backfill:                                     # 벡터가 없거나 모델이 다른 쿠폰을 채운다 (기존 쿠폰·생성 직후 실패·모델 교체)
       enabled: true
       initial-delay: PT30S

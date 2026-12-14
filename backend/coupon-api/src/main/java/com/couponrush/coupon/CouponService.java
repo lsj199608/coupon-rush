@@ -66,15 +66,16 @@ public class CouponService {
     }
 
     /**
-     * 조건 검색 (공개). 목록과 같은 정렬·개수(오픈 시각 최신순 50개)와 같은 응답 형식.
+     * 조건 검색 (공개). 목록과 같은 정렬·개수(오픈 시각 최신순 50개 — 뜻 검색이면 가까운 순이 먼저)와 같은 응답 형식.
      * availableOnly 는 SQL(DB 카운터)로 1차, Redis 재고로 2차 거른다 — 남은 수량 표시와 같은 기준이어야
      * "남은 것만" 결과에 "남은 수량 0"이 보이지 않는다. (2차에서 빠지면 50개보다 적을 수 있다)
      */
     @Transactional(readOnly = true)
     public List<CouponResponse> search(CouponSearchCondition condition) {
         Instant now = clock.instant();
+        // 정렬은 조건이 정한다 (시작일 최신순, 뜻 검색이면 가까운 순이 먼저 — CouponSpecifications.order)
         List<Coupon> coupons = couponRepository.findAll(CouponSpecifications.matching(condition, now),
-                PageRequest.of(0, LIST_LIMIT, Sort.by(Sort.Direction.DESC, "issueStartAt", "id"))).getContent();
+                PageRequest.of(0, LIST_LIMIT)).getContent();
         Map<Long, Integer> stocks = redisCouponStock.getStocks(coupons.stream().map(Coupon::getId).toList());
         return coupons.stream()
                 .map(coupon -> CouponResponse.of(coupon, stocks.get(coupon.getId()), now))

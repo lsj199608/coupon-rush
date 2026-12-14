@@ -18,6 +18,7 @@ import java.util.UUID;
  * @param keywords       FALLBACK: 질문에서 뽑은 단어 (하나라도 들어 있으면 결과). 그 외 빈 목록
  * @param events         결과 (목록 API 와 같은 형식, 최대 50개)
  * @param deadlineAt     PENDING: 이 시각까지 AI 결과가 없으면 키워드 검색이 된다 (화면 폴링 타임아웃 기준). 그 외 null
+ * @param semantic       COMPLETED·FALLBACK: 뜻 검색(벡터)을 썼나 (7단계 E3, 필드 추가만 — 옛 화면·mcp-server 는 무시). PENDING 은 null
  */
 public record EventSearchResponse(
         UUID requestId,
@@ -27,18 +28,20 @@ public record EventSearchResponse(
         SearchFallbackReason fallbackReason,
         List<String> keywords,
         List<CouponResponse> events,
-        Instant deadlineAt) {
+        Instant deadlineAt,
+        SemanticState semantic) {
 
     public static EventSearchResponse pending(UUID requestId, String query, Instant deadlineAt) {
-        return new EventSearchResponse(requestId, EventSearchState.PENDING, query, null, null, List.of(), List.of(), deadlineAt);
+        return new EventSearchResponse(requestId, EventSearchState.PENDING, query, null, null, List.of(), List.of(), deadlineAt, null);
     }
 
-    public static EventSearchResponse completed(UUID requestId, String query, EventSearchFilter filter, List<CouponResponse> events) {
-        return new EventSearchResponse(requestId, EventSearchState.COMPLETED, query, filter, null, List.of(), events, null);
+    public static EventSearchResponse completed(UUID requestId, String query, EventSearchFilter filter, List<CouponResponse> events,
+                                                SemanticState semantic) {
+        return new EventSearchResponse(requestId, EventSearchState.COMPLETED, query, filter, null, List.of(), events, null, semantic);
     }
 
     public static EventSearchResponse fallback(UUID requestId, String query, SearchFallbackReason reason,
-                                               List<String> keywords, List<CouponResponse> events) {
-        return new EventSearchResponse(requestId, EventSearchState.FALLBACK, query, null, reason, keywords, events, null);
+                                               List<String> keywords, List<CouponResponse> events, SemanticState semantic) {
+        return new EventSearchResponse(requestId, EventSearchState.FALLBACK, query, null, reason, keywords, events, null, semantic);
     }
 }

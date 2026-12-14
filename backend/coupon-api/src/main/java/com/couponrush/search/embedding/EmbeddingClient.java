@@ -8,6 +8,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -20,9 +21,15 @@ public class EmbeddingClient {
 
     static final String TOKEN_HEADER = "X-Internal-Token";
 
-    private final RestClient restClient;
+    private final RestClient restClient;        // 쿠폰 글·모델 정보 (뒤에서 도는 일, readTimeout)
+    private final RestClient queryRestClient;   // 검색어 (사람이 기다림, queryTimeout — E3)
 
     public EmbeddingClient(EmbeddingProperties properties, RestClient.Builder builder) {
+        this.restClient = restClient(properties, builder, properties.readTimeout());
+        this.queryRestClient = restClient(properties, builder, properties.queryTimeout());
+    }
+
+    private static RestClient restClient(EmbeddingProperties properties, RestClient.Builder builder, Duration readTimeout) {
         // HTTP/1.1 고정: JDK 기본(HTTP/2)은 평문 http 에서도 h2c 업그레이드를 시도해 본문 있는 POST 가 끊길 수 있다 (WireMock 에서 RST_STREAM).
         // uvicorn 은 h2c 를 지원하지 않으니 시도할 이유도 없다
         HttpClient httpClient = HttpClient.newBuilder()
@@ -30,8 +37,8 @@ public class EmbeddingClient {
                 .connectTimeout(properties.connectTimeout())
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
-        factory.setReadTimeout(properties.readTimeout());
-        this.restClient = builder.clone()
+        factory.setReadTimeout(readTimeout);
+        return builder.clone()
                 .baseUrl(properties.baseUrl())
                 .requestFactory(factory)
                 .defaultHeader(TOKEN_HEADER, properties.token())
@@ -49,9 +56,19 @@ public class EmbeddingClient {
 
     /** 쿠폰 글(kind=passage) → 벡터. texts 는 1~32개 (embedding-service 제한) */
     public Embeddings embedPassages(List<String> texts) {
-        EmbeddingResponse res = call(() -> restClient.post().uri("/internal/embeddings")
+        return embed(restClient, texts, "passage");
+    }
+
+    /** 검색어(kind=query) → 벡터 하나 (E3). 응답 대기는 queryTimeout */
+    public QueryEmbedding embedQuery(String text) {
+        Embeddings result = embed(queryRestClient, List.of(text), "query");
+        return new QueryEmbedding(result.model(), result.dim(), result.vectors().getFirst());
+    }
+
+    private static Embeddings embed(RestClient client, List<String> texts, String kind) {
+        EmbeddingResponse res = call(() -> client.post().uri("/internal/embeddings")
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("texts", texts, "kind", "passage"))
+                .body(Map.of("texts", texts, "kind", kind))
                 .retrieve()
                 .body(EmbeddingResponse.class));
         if (res == null || res.model() == null || res.vectors() == null || res.vectors().size() != texts.size()) {
@@ -78,6 +95,9 @@ public class EmbeddingClient {
     }
 
     public record Embeddings(String model, int dim, List<float[]> vectors) {
+    }
+
+    public record QueryEmbedding(String model, int dim, float[] vector) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

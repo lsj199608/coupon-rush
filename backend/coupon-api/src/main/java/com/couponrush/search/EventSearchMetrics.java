@@ -1,12 +1,14 @@
 package com.couponrush.search;
 
 import com.couponrush.search.dto.SearchFallbackReason;
+import com.couponrush.search.dto.SemanticState;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Component;
 
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -20,6 +22,10 @@ import java.util.Map;
  * <p>
  * 결과 조회(GET, 화면이 1초마다 폴링)가 아니라 <b>접수(POST) 때 한 번만</b> 센다 — 조회마다 세면 폴링 횟수만큼 부풀어 오른다.
  * 질문 내용·회원은 태그에 넣지 않는다.
+ * <p>
+ * 7단계 E3 — {@code event_search_semantic_total{result}}: 결과를 만들 때 뜻 검색을 썼나 (used / unavailable / skipped).
+ * 이건 결과를 만들 때마다 센다 (AI 결과를 여러 번 조회하면 그만큼) — embedding-service 호출 수와 같은 기준이라
+ * "검색어 벡터 호출 중 몇 %가 실패했나"를 보는 지표다.
  */
 @Component
 public class EventSearchMetrics {
@@ -30,10 +36,21 @@ public class EventSearchMetrics {
 
     private final Counter ai;
     private final Map<SearchFallbackReason, Counter> keyword = new EnumMap<>(SearchFallbackReason.class);
+    private final Map<SemanticState, Counter> semantic = new EnumMap<>(SemanticState.class);
 
     public EventSearchMetrics(MeterRegistry registry) {
         ai = counter(registry, "ai", "NONE");
         ACCEPT_FALLBACKS.forEach(reason -> keyword.put(reason, counter(registry, "keyword", reason.name())));
+        for (SemanticState state : SemanticState.values()) {   // 기동 때 모든 값으로 미리 (0이 보이게)
+            semantic.put(state, Counter.builder("event.search.semantic")
+                    .description("자연어 검색 결과를 만들 때 뜻 검색(벡터)을 썼나 — used / unavailable(embedding-service 문제) / skipped(단어 없음·기능 꺼짐)")
+                    .tag("result", state.name().toLowerCase(Locale.ROOT))
+                    .register(registry));
+        }
+    }
+
+    void semantic(SemanticState state) {
+        semantic.get(state).increment();
     }
 
     void sentToAi() {

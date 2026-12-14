@@ -4,6 +4,7 @@ import com.couponrush.coupon.Coupon;
 import com.couponrush.coupon.CouponStatus;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import org.springframework.data.jpa.domain.Specification;
@@ -43,8 +44,28 @@ public final class CouponSpecifications {
                 // 남은 것처럼 보이는 행은 서비스가 Redis 재고로 한 번 더 거른다
                 where.add(cb.lessThan(root.get("issuedQuantity"), root.get("totalQuantity")));
             }
+            query.orderBy(order(condition, root, cb));
             return cb.and(where.toArray(Predicate[]::new));
         };
+    }
+
+    /**
+     * 정렬: 뜻 검색을 쓰면 가까운 순(ID 목록 순서)이 먼저, 키워드로만 맞은 것은 그 뒤 — 그다음은 시작일 최신순, ID.
+     * LIMIT 이 붙어도 가까운 쿠폰이 잘리지 않게 SQL 에서 정렬한다. (count 쿼리에서는 Spring Data 가 정렬을 지운다)
+     */
+    private static List<Order> order(CouponSearchCondition condition, Root<Coupon> root, CriteriaBuilder cb) {
+        List<Order> orders = new ArrayList<>();
+        if (condition.usesSemantic()) {
+            CriteriaBuilder.SimpleCase<Long, Integer> rank = cb.<Long, Integer>selectCase(root.get("id"));
+            List<Long> ids = condition.semanticIds();
+            for (int i = 0; i < ids.size(); i++) {
+                rank.when(ids.get(i), i);
+            }
+            orders.add(cb.asc(rank.otherwise(ids.size())));
+        }
+        orders.add(cb.desc(root.get("issueStartAt")));
+        orders.add(cb.desc(root.get("id")));
+        return orders;
     }
 
     private static Optional<Predicate> keywords(CouponSearchCondition condition, Root<Coupon> root, CriteriaBuilder cb) {
@@ -57,8 +78,12 @@ public final class CouponSpecifications {
             return cb.or(cb.like(cb.lower(root.get("name")), pattern, ESCAPE),
                     cb.like(cb.lower(root.get("description")), pattern, ESCAPE));
         }).toArray(Predicate[]::new);
-        return Optional.of(condition.keywordMatch() == CouponSearchCondition.KeywordMatch.ALL
-                ? cb.and(each) : cb.or(each));
+        Predicate byKeyword = condition.keywordMatch() == CouponSearchCondition.KeywordMatch.ALL ? cb.and(each) : cb.or(each);
+        if (!condition.usesSemantic()) {
+            return Optional.of(byKeyword);
+        }
+        // 키워드가 안 맞아도 뜻이 가까우면 포함 (E3). ID 는 바인딩 파라미터
+        return Optional.of(cb.or(byKeyword, root.get("id").in(condition.semanticIds())));
     }
 
     /** CouponStatus.of 와 같은 규칙: 발급 기간 [start, end) */

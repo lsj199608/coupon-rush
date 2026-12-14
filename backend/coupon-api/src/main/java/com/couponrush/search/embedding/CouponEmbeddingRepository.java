@@ -54,6 +54,24 @@ public class CouponEmbeddingRepository {
                 couponId, model, toPgVector(vector), Timestamp.from(now));
     }
 
+    /**
+     * 검색어 벡터와 뜻이 가까운 쿠폰 ID, 가까운 순 (E3). 같은 모델로 만든 벡터끼리만 비교한다 — 모델이 바뀌어 아직 다시 계산하지 않은 줄은 빠진다.
+     * {@code <=>} = 코사인 거리(0 같음 ~ 2 반대), 뜻 점수 = 1 − 거리. 벡터가 길이 1로 정규화돼 있어 점수는 내적과 같다.
+     * 표가 작아 순차 비교(인덱스 없음) — 쿠폰이 수만 개가 되면 HNSW 인덱스를 검토.
+     */
+    public List<Long> findNearest(String model, float[] queryVector, double minSimilarity, int limit) {
+        String vector = toPgVector(queryVector);
+        return jdbcTemplate.query("""
+                        SELECT coupon_id
+                        FROM coupon_embeddings
+                        WHERE model = ? AND embedding <=> ?::vector <= ?
+                        ORDER BY embedding <=> ?::vector, coupon_id
+                        LIMIT ?
+                        """,
+                (rs, i) -> rs.getLong("coupon_id"),
+                model, vector, 1.0 - minSimilarity, vector, limit);
+    }
+
     static String toPgVector(float[] vector) {
         StringBuilder sb = new StringBuilder(vector.length * 12).append('[');
         for (int i = 0; i < vector.length; i++) {

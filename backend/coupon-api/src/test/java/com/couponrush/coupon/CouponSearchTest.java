@@ -147,4 +147,41 @@ class CouponSearchTest {
         assertThat(names(new CouponSearchCondition(List.of("커피"), KeywordMatch.ALL, Set.of(CouponStatus.OPEN),
                 null, null, null, null, false))).containsExactly("커피 진행");
     }
+
+    // ───── 뜻 검색 (7단계 E3): search 패키지가 계산한 "가까운 쿠폰 ID" 가 키워드 조건을 넓힌다 ─────
+
+    @Test
+    void 뜻으로_찾은_ID_는_키워드가_안_맞아도_포함되고_그_순서가_먼저다() {
+        Coupon latte = open("라떼 한 잔", null);
+        Coupon americano = open("아메리카노 1+1", null);
+        open("커피 원두", null);
+        open("노트북 특가", null);
+
+        CouponSearchCondition condition = keywords(KeywordMatch.ANY, "커피")
+                .withSemanticIds(List.of(americano.getId(), latte.getId()));
+
+        assertThat(names(condition)).containsExactly("아메리카노 1+1", "라떼 한 잔", "커피 원두");
+    }
+
+    @Test
+    void 뜻으로_찾은_쿠폰에도_상태_조건은_그대로_걸린다() {
+        Coupon upcoming = save("아메리카노 예정", null, now.plus(DAY), now.plus(DAY.multipliedBy(2)));
+        open("커피 할인", null);
+
+        CouponSearchCondition condition = new CouponSearchCondition(List.of("커피"), KeywordMatch.ALL, Set.of(CouponStatus.OPEN),
+                null, null, null, null, false).withSemanticIds(List.of(upcoming.getId()));
+
+        assertThat(names(condition)).containsExactly("커피 할인");
+    }
+
+    @Test
+    void 키워드가_없으면_뜻_ID_는_쓰지_않고_전부_원래_순서() {
+        Coupon old = save("옛날", null, now.minus(DAY.multipliedBy(3)), now.minus(DAY));
+        open("지금", null);
+
+        CouponSearchCondition condition = CouponSearchCondition.anyKeyword(List.of()).withSemanticIds(List.of(old.getId()));
+
+        assertThat(condition.usesSemantic()).isFalse();
+        assertThat(names(condition)).containsExactly("지금", "옛날");
+    }
 }

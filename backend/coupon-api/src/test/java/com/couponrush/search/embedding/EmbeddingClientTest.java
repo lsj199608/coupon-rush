@@ -59,6 +59,32 @@ class EmbeddingClientTest {
     }
 
     @Test
+    void 검색어는_query_로_보내고_벡터_하나를_받는다() {
+        server.stubFor(post("/internal/embeddings").willReturn(okJson("""
+                {"model":"m@1","dim":2,"vectors":[[0.6,0.8]]}""")));
+
+        EmbeddingClient.QueryEmbedding result = client.embedQuery("커피");
+
+        assertThat(result.model()).isEqualTo("m@1");
+        assertThat(result.vector()).containsExactly(0.6f, 0.8f);
+        server.verify(postRequestedFor(urlEqualTo("/internal/embeddings"))
+                .withRequestBody(equalToJson("""
+                        {"texts":["커피"],"kind":"query"}""")));
+    }
+
+    @Test
+    void 검색어는_쿠폰_글보다_짧게_기다린다() {
+        server.stubFor(post("/internal/embeddings").willReturn(okJson("""
+                {"model":"m@1","dim":2,"vectors":[[0.6,0.8]]}""").withFixedDelay(700)));
+        EmbeddingProperties properties = new EmbeddingProperties(server.baseUrl(), TOKEN, Duration.ofMillis(500), Duration.ofSeconds(3),
+                Duration.ofMillis(300), new EmbeddingProperties.Backfill(32, 10), new EmbeddingProperties.Search(0.35, 200));
+        EmbeddingClient split = new EmbeddingClient(properties, RestClient.builder());
+
+        assertThatThrownBy(() -> split.embedQuery("커피")).isInstanceOf(EmbeddingUnavailableException.class);
+        assertThat(split.embedPassages(List.of("커피")).vectors()).hasSize(1);
+    }
+
+    @Test
     void 모델_정보를_읽는다() {
         server.stubFor(get("/internal/info").willReturn(okJson("""
                 {"model":"m@1","dim":768}""")));
@@ -118,7 +144,7 @@ class EmbeddingClientTest {
 
     private static EmbeddingClient clientFor(String baseUrl, Duration readTimeout) {
         EmbeddingProperties properties = new EmbeddingProperties(baseUrl, TOKEN, Duration.ofMillis(500), readTimeout,
-                new EmbeddingProperties.Backfill(32, 10));
+                readTimeout, new EmbeddingProperties.Backfill(32, 10), new EmbeddingProperties.Search(0.35, 200));
         return new EmbeddingClient(properties, RestClient.builder());
     }
 }

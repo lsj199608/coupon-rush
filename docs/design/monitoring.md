@@ -52,6 +52,7 @@
           결과 메시지에 type 이 없어 반영 직후 행을 한 번 더 읽는다. 스케줄러는 기능별 UPDATE(timeoutAllExpiredOfType, 옛 timeoutAllExpired 삭제)로 건수를 나눔.
           llm_results_late_total{type} = TIMEOUT·PUBLISH_FAILED 로 끝난 요청에 온 결과만(같은 결과 재전달은 안 셈 — 버려진 비용 신호).
           search/EventSearchMetrics: event_search_requests_total{path(ai·keyword), reason} — **접수(POST) 때 한 번**(조회 폴링마다 세면 부풀음). AI 결과는 finished{type=event_search}.
+          event_search_semantic_total{result=used|unavailable|skipped}(7단계 E3) — 결과를 만들 때마다 뜻 검색(벡터)을 썼나. unavailable = embedding-service 문제로 키워드 결과만.
           대시보드 업무 지표에 LLM·검색 구역(패널 10개). 테스트: llm-service CostControlFlowTest(지표 4)·ChatbotOrchestratorTest(도구 2)·ManagementPortTest,
           coupon-api EventSearchApiTest 지표(4)·ManagementPortTest. 실제 확인: bootRun 2개 + 같은 검색 2번 → ai 2·completed 1·cached 1·finished completed 2·토큰·예산 게이지, Prometheus UP.
           메모: coupon-api 재시작 직후 llm-results 파티션 배정(약 15초) 전 결과는 배정 뒤 반영된다(유실 아님)

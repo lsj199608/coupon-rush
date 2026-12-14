@@ -183,7 +183,11 @@
           테스트: 새 19개(클라이언트 8·통합 7·스키마 4) + 전체 통과(coupon-api 356, llm-service 104, mcp-server 29, web-chat 84, batch 10, Python 44).
           실제 확인: 기존 로컬 쿠폰 7개 기동 38초 뒤 채움, embedding-service 끈 동안 WARN만·coupon-api 정상 → 다시 켜자 1분 안에 채움, 지표 확인.
           수동 확인 O1~O7 통과 (2026-12-13, 브라우저 생성 → 0.26초 뒤 벡터 저장 포함) — docs/manual-check.md 기록표 O 줄.
-    - [ ] E3) 검색 하이브리드 + 임베딩 장애 시 지금 검색 그대로
+    - [x] E3) 검색 하이브리드 (2026-12-14): 결과를 만들 때(AI 조건·키워드 검색 둘 다) 검색 단어 → 질문 벡터 → 뜻 점수 ≥ 0.35(임시) 쿠폰 ID →
+          조건 AND (키워드 OR 그 ID), 가까운 순이 먼저. 응답에 semantic(USED·UNAVAILABLE·SKIPPED) 추가, 검색어 대기 1초, 지표 event_search_semantic_total.
+          embedding-service 문제면 지금 키워드 결과 그대로. 테스트: 새 11개(통합 6·조건 3·클라이언트 2) + 전체 통과(coupon-api 367, llm-service 104, mcp-server 29, web-chat 84, batch 10).
+          실제 확인: "커피" → 아메리카노(0.50)·커피 50% 할인, "야식" → 떡볶이·치킨, "운동화" → 러닝화, embedding-service 끄면 UNAVAILABLE·키워드 결과.
+          E4 참고: 카페라떼 0.335·스타벅스 0.319 가 0.35 바로 아래. 상세 [design/llm-features.md](design/llm-features.md)의 "검색 하이브리드 (E3)".
     - [ ] E4) 평가 세트로 기준값 정하기
     - [ ] E5) Dockerfile(모델 미리 넣기)·compose·k8s·모니터링·문서·수동 확인
 - [x] 보안 업데이트 (2026-11-25): 프론트 npm audit 7건 → 0건 — axios 1.21.1, react-router-dom 7.18.7, vite 6.4.6, vitest 4.1.12 (아래 프론트 "테스트 메모")

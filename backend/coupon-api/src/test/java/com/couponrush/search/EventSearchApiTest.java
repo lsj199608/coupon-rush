@@ -25,6 +25,7 @@ import com.couponrush.user.User;
 import com.couponrush.user.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.tomakehurst.wiremock.WireMockServer;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterEach;
@@ -84,6 +85,7 @@ class EventSearchApiTest {
     @Autowired MeterRegistry registry;          // 10-3b 지표 (컨텍스트 공유 → 값은 전후 차이로)
     @Autowired LlmRequestTimeouts timeouts;
     @Autowired LlmResultHandler resultHandler;
+    @Autowired WireMockServer embeddingWireMock;   // 스텁 없음 = 뜻 검색 못 씀 → 이 클래스는 키워드 결과만 본다 (뜻 검색은 SemanticSearchIntegrationTest)
 
     final Instant now = Instant.now();
     User user;
@@ -91,6 +93,7 @@ class EventSearchApiTest {
 
     @BeforeEach
     void setUp() {
+        embeddingWireMock.resetAll();
         user = userRepository.save(User.createSocialUser(OAuth2Provider.KAKAO, "search-user-" + UUID.randomUUID(), "회원", null));
         userToken = authService.login(user.getId(), Role.USER).accessToken();
         couponRepository.save(Coupon.create("커피 할인", 100, now.minus(Duration.ofHours(1)), now.plus(Duration.ofDays(1))));
@@ -279,6 +282,7 @@ class EventSearchApiTest {
             assertThat(texts(body.get("filter").get("keywords"))).containsExactly("커피");
             assertThat(texts(body.get("filter").get("statuses"))).containsExactly("OPEN");
             assertThat(body.get("fallbackReason").isNull()).isTrue();
+            assertThat(body.get("semantic").asText()).as("embedding-service 없음 → 키워드 결과 그대로").isEqualTo("UNAVAILABLE");
             assertThat(objectMapper.readValue(llmRequestRepository.findById(requestId).orElseThrow().getResult(),
                     EventSearchFilter.class)).as("result 컬럼에는 검색 조건을 저장").isEqualTo(filter);
         }
@@ -325,6 +329,7 @@ class EventSearchApiTest {
             assertThat(texts(body.get("keywords"))).containsExactly("커피");
             assertThat(names(body)).containsExactly("커피 예정", "커피 할인");
             assertThat(body.get("filter").isNull()).isTrue();
+            assertThat(body.get("semantic").asText()).isEqualTo("UNAVAILABLE");
         }
 
         @Test

@@ -240,3 +240,36 @@ CouponEmbeddingBackfillScheduler (1분, ShedLock "coupon-embedding-backfill") �
 - 실제 확인 (2026-12-11, compose + bootRun + uv run): 기동 38초 뒤 기존 로컬 쿠폰 7개 채움("쿠폰 벡터 7개를 채웠습니다", 768차원·모델 이름@버전) →
   embedding-service 끈 채 쿠폰 추가 → 채우기 WARN 1줄, coupon-api readyz 200·조회 정상 → 다시 켜자 다음 주기(약 1분)에 채움. 지표 attempts backfill success 2·failure 1, saved 8.
   pgvector 미리 보기(E3 쿼리): "치킨" → "치킨 두두두두" 0.814 1위, "커피" → "커피 50% 할인" 0.387 1위(설명이 길면 점수가 낮아짐 — E4 기준값에서).
+
+**검색 하이브리드 (E3, coupon-api)** — search/embedding/SemanticCouponMatcher, coupon/search(CouponSearchCondition.semanticIds)
+```
+EventSearchService 결과를 만들 때 (COMPLETED = AI 조건 / FALLBACK = 키워드 검색, 두 길 모두)
+  └ SemanticCouponMatcher.match(검색 단어) ─ POST /internal/embeddings {kind:"query"} (응답 대기 1초) ─▶ 질문 벡터
+       └ CouponEmbeddingRepository.findNearest: 같은 model 의 벡터 중 뜻 점수 ≥ 0.35, 가까운 순 최대 200개 ID
+  └ CouponService.search(조건 + semanticIds): WHERE 조건(상태·기간·남은 수량) AND (키워드 일치 OR id IN 뜻 ID)
+                                              ORDER BY 뜻 순위(CASE id …, 키워드로만 맞은 것은 뒤) → 시작일 최신순 → id, LIMIT 50
+```
+- 결정 (2026-12-14): 모델에는 질문 전체가 아니라 **뽑힌 단어**(AI 조건의 keywords / KeywordQuery 결과)를 공백으로 이어 넣는다 —
+  "이번 주 커피"의 날짜 말은 AI 조건이 거르고, 벡터에 섞이면 뜻이 흐려진다. 단어가 없으면 뜻 검색 없음(이미 제한 없음 = SKIPPED).
+- 결정: 기준값 = 뜻 점수(1 − 코사인 거리) **0.35 임시값**(app.embedding.search.min-similarity) — E4 평가 세트로 다시 정한다.
+- 두 단계(ID 먼저 → 쿠폰 조건 검색)로 나눈 이유: coupon 패키지는 search 를 모른다(ArchUnit) → search 가 벡터로 ID 만 계산해 넘기고,
+  coupon 은 "이 ID 도 포함, 이 순서 먼저"만 안다. pgvector 연산자는 JPA Criteria 로 못 쓰니 벡터 쪽만 SQL.
+  후보 200개는 상태·기간 조건 전이라, 쿠폰이 아주 많아지면(가까운 것이 전부 끝난 쿠폰) 맞는 쿠폰이 빠질 수 있다 — 그때는 한 SQL 로 합치기 검토.
+- 정렬은 SQL 에서(Specification 이 orderBy, PageRequest 는 정렬 없음 — count 쿼리에서는 Spring Data 가 정렬을 지운다): LIMIT 에 가까운 쿠폰이 잘리지 않게.
+- 응답에 필드 추가 `semantic`: USED(벡터 비교함, 가까운 게 없어도) / UNAVAILABLE(꺼짐·느림·이상한 응답·DB 오류) / SKIPPED(단어 없음·기능 꺼짐), PENDING 은 null.
+  필드 추가만이라 화면·mcp-server(ignoreUnknown) 그대로. 화면 표시는 E3 에서 안 함.
+- 실패는 예외가 아니라 UNAVAILABLE + WARN — 검색은 지금 키워드 결과 그대로("AI 없이도 동작" 원칙). 검색어 대기는 query-timeout 1초
+  (쿠폰 글은 read-timeout 3초 그대로 — EmbeddingClient 가 RestClient 두 개).
+- 같은 AI 결과를 여러 번 조회하면 그때마다 검색어 벡터를 다시 계산한다(글 1개 약 0.03초) — 캐시는 필요해지면.
+- 지표: event_search_semantic_total{result=used|unavailable|skipped} — 결과를 만들 때마다(= embedding-service 검색어 호출 기준). 기동 때 미리 생성.
+- 설정 app.embedding.{query-timeout 1s, search.{min-similarity 0.35, candidate-limit 200}} (환경변수 없음).
+- 테스트: SemanticSearchIntegrationTest 6(축 방향 단위 벡터로 점수를 정확히 정함 — 키워드 없이 뜻으로 찾기·가까운 순·기준값 아래 제외·벡터 없는 쿠폰은 키워드로 뒤에,
+  AI 조건 길에서 상태 조건 유지·질문 대신 단어를 보냄, 다른 모델 벡터 제외, 503 → 키워드 그대로, 2초 지연 → 1초 안에 키워드 결과, 단어 없으면 호출 안 함),
+  CouponSearchTest +3(ID OR 키워드·순서, ID 에도 상태 조건, 키워드 없으면 ID 무시), EmbeddingClientTest +2(kind=query, 검색어만 짧게 기다림),
+  EventSearchApiTest 는 가짜 embedding-service 를 비우고 시작(semantic=UNAVAILABLE, 결과 그대로). CouponEmbeddingIntegrationTest 는 끝나고 스텁을 비운다
+  (가짜 벡터는 성분이 모두 양수라 서로 점수가 높다 — 남은 스텁이 다른 테스트 검색에 번지면 결과가 늘어난다).
+- 실제 확인 (2026-12-14, compose + bootRun + uv run, 시험 쿠폰 6개를 SQL 로 넣고 1분 채우기로 벡터 → 끝나고 삭제, 예산 소진 값으로 바로 키워드 길):
+  "커피" → 아메리카노 1+1(0.501)·커피 50% 할인(0.387) [키워드만이면 커피 50% 할인 하나], "야식" → 떡볶이 야식 세트(0.561)·치킨 두두두두(0.391),
+  "운동화" → 러닝화 할인(0.468), "노트북" → 노트북 특가, "치킨" → 치킨(0.814)·떡볶이 야식(0.387). 응답 0.1초 안팎(첫 요청 1.1초).
+  embedding-service 끄자 semantic=UNAVAILABLE·키워드 결과(0.02초)·WARN, 지표 used 5·unavailable 2.
+  **E4 참고**: "커피" → 카페라떼 반값 0.335·스타벅스 기프티콘 0.319 로 기준값 0.35 바로 아래(빠짐), 관계없는 쿠폰은 0.24 이하 — 0.30 근처가 경계 후보.

@@ -58,6 +58,7 @@ class CouponEmbeddingIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        embeddingWireMock.resetAll();   // 남은 스텁이 다른 테스트의 검색(뜻 검색)에 번지지 않게
         for (Long id : couponIds) {
             jdbcTemplate.update("DELETE FROM coupons WHERE id = ?", id);   // 벡터는 CASCADE
             redisTemplate.delete(redisTemplate.keys("event:{" + id + "}:*"));
@@ -150,7 +151,8 @@ class CouponEmbeddingIntegrationTest {
     void 토큰이_없으면_기능이_꺼져_아무것도_부르지_않는다() {
         long id = insertCoupon(unique("항공권"));
         EmbeddingProperties off = new EmbeddingProperties(embeddingWireMock.baseUrl(), "", Duration.ofSeconds(1),
-                Duration.ofSeconds(1), new EmbeddingProperties.Backfill(32, 10));
+                Duration.ofSeconds(1), Duration.ofSeconds(1), new EmbeddingProperties.Backfill(32, 10),
+                new EmbeddingProperties.Search(0.35, 200));
         CouponEmbeddingService disabled = new CouponEmbeddingService(off, new EmbeddingClient(off, RestClient.builder()),
                 repository, metrics, clock);
 

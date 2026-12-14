@@ -11,6 +11,7 @@ import com.couponrush.llm.contract.EventSearchInput;
 import com.couponrush.llm.dto.LlmRequestAcceptedResponse;
 import com.couponrush.search.dto.EventSearchResponse;
 import com.couponrush.search.dto.SearchFallbackReason;
+import com.couponrush.search.embedding.SemanticCouponMatcher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -29,6 +30,9 @@ import java.util.stream.Collectors;
  * <b>검색은 AI 없이도 동작해야 한다</b> — LLM 쪽 문제는 에러 응답이 아니라 키워드 검색 결과 + 사유가 된다.
  * 입력 검증(빈 질문, 200자 초과)만 400 이다.
  * <p>
+ * 결과를 만들 때(COMPLETED·FALLBACK) 뜻 검색(7단계 E3)을 더한다: 검색 단어의 벡터와 가까운 쿠폰도 결과에 넣고 가까운 순으로 앞에.
+ * embedding-service 를 못 쓰면 키워드 결과 그대로 — "AI 없이도 동작" 과 같은 원칙.
+ * <p>
  * 발급 경로와 무관하다 (coupon 패키지의 조회 기능만 쓴다 — "발급 핵심 경로에 LLM 금지" 규칙).
  */
 @Service
@@ -38,11 +42,14 @@ public class EventSearchService {
 
     private final LlmRequestService llmRequestService;
     private final CouponService couponService;
-    private final EventSearchMetrics metrics;   // 10-3b: 접수 때 AI 로 갔나 / 키워드로 대신했나
+    private final SemanticCouponMatcher semanticMatcher;
+    private final EventSearchMetrics metrics;   // 10-3b: 접수 때 AI 로 갔나 / 키워드로 대신했나, E3: 뜻 검색을 썼나
 
-    public EventSearchService(LlmRequestService llmRequestService, CouponService couponService, EventSearchMetrics metrics) {
+    public EventSearchService(LlmRequestService llmRequestService, CouponService couponService,
+                              SemanticCouponMatcher semanticMatcher, EventSearchMetrics metrics) {
         this.llmRequestService = llmRequestService;
         this.couponService = couponService;
+        this.semanticMatcher = semanticMatcher;
         this.metrics = metrics;
     }
 
@@ -79,7 +86,9 @@ public class EventSearchService {
             case PENDING -> EventSearchResponse.pending(requestId, query, request.getDeadlineAt());
             case COMPLETED -> {
                 EventSearchFilter filter = llmRequestService.searchFilterOf(request);
-                yield EventSearchResponse.completed(requestId, query, filter, couponService.search(toCondition(filter)));
+                SemanticCouponMatcher.Match match = semanticMatch(filter.keywords());
+                yield EventSearchResponse.completed(requestId, query, filter,
+                        couponService.search(toCondition(filter).withSemanticIds(match.ids())), match.state());
             }
             case FAILED -> fallback(requestId, query, SearchFallbackReason.of(request.getFailureReason()));
         };
@@ -87,8 +96,15 @@ public class EventSearchService {
 
     private EventSearchResponse fallback(UUID requestId, String query, SearchFallbackReason reason) {
         List<String> keywords = KeywordQuery.keywordsOf(query);
+        SemanticCouponMatcher.Match match = semanticMatch(keywords);
         return EventSearchResponse.fallback(requestId, query, reason, keywords,
-                couponService.search(CouponSearchCondition.anyKeyword(keywords)));
+                couponService.search(CouponSearchCondition.anyKeyword(keywords).withSemanticIds(match.ids())), match.state());
+    }
+
+    private SemanticCouponMatcher.Match semanticMatch(List<String> keywords) {
+        SemanticCouponMatcher.Match match = semanticMatcher.match(keywords);
+        metrics.semantic(match.state());
+        return match;
     }
 
     /** 접수 단계 거절 → 사유. 한도·예산 외의 BusinessException 은 발행 실패(LLM_REQUEST_UNAVAILABLE)뿐이다 */
