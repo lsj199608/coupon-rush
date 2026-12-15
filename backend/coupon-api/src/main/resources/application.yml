@@ -165,7 +165,8 @@ app:
     read-timeout: 3s                              # 32개 묶음이 약 0.6초
     query-timeout: 1s                             # 검색어 벡터 (E3) — 사람이 기다리는 자리. 글 1개 약 0.03초, 넘으면 키워드 결과만
     search:                                       # 뜻 검색 (7단계 E3) — 키워드 일치 OR 뜻 점수(1 − 코사인 거리) ≥ min-similarity
-      min-similarity: 0.35                        # 임시값, E4 평가 세트로 다시 정한다 ("커피" → "커피 50% 할인" 0.387, 노트북 0.24)
+      min-similarity: 0.32                        # E4 평가 세트(embedding-service/eval)로 정함 — 놓치지 않기 쪽: 찾은 비율 0.73 · 맞은 비율 0.49 (0.35는 0.63 · 0.54, 0.40은 0.56 · 0.75)
+                                                  # 모델을 바꾸면 eval/evaluate.py 로 다시 재고 tests/test_search_threshold.py 의 바닥값도 함께
       candidate-limit: 200                        # 가까운 쿠폰 후보 수 (상태·기간 조건은 그다음)
     backfill:                                     # 벡터가 없거나 모델이 다른 쿠폰을 채운다 (기존 쿠폰·생성 직후 실패·모델 교체)
       enabled: true

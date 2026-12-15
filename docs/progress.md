@@ -188,7 +188,11 @@
           embedding-service 문제면 지금 키워드 결과 그대로. 테스트: 새 11개(통합 6·조건 3·클라이언트 2) + 전체 통과(coupon-api 367, llm-service 104, mcp-server 29, web-chat 84, batch 10).
           실제 확인: "커피" → 아메리카노(0.50)·커피 50% 할인, "야식" → 떡볶이·치킨, "운동화" → 러닝화, embedding-service 끄면 UNAVAILABLE·키워드 결과.
           E4 참고: 카페라떼 0.335·스타벅스 0.319 가 0.35 바로 아래. 상세 [design/llm-features.md](design/llm-features.md)의 "검색 하이브리드 (E3)".
-    - [ ] E4) 평가 세트로 기준값 정하기
+    - [x] E4) 평가 세트로 기준값 정하기 (2026-12-15): embedding-service/eval — 쿠폰 40 × 검색어 30 평가 세트, evaluate.py 가 기준값 0.20~0.60 을 재서 report.md.
+          키워드만 찾은 비율 0.24 → 하이브리드 0.32 에서 0.73(맞은 비율 0.49, 정답 없는 검색어 엉뚱한 결과 1). **기준값 0.32 로 결정**(놓치지 않기 쪽, 사용자 확인).
+          application.yml·EmbeddingProperties 기본값 0.32, 지킴이 tests/test_search_threshold.py(@model, yml 값을 읽어 바닥값 검사).
+          테스트: Python 46 통과, coupon-api 검색 테스트 58 통과. 실제 확인: "커피" → 카페라떼 반값(0.365) 새로 나옴, "숙소" → 호텔 숙박, UNAVAILABLE 길 그대로.
+          메모: 넓은 말("운동")·짧은 이름 쿠폰이 어디에나 끼는 문제·한 글자 검색어는 기준값으로 못 고침 — 상세 [design/llm-features.md](design/llm-features.md)의 "기준값 평가 (E4)".
     - [ ] E5) Dockerfile(모델 미리 넣기)·compose·k8s·모니터링·문서·수동 확인
 - [x] 보안 업데이트 (2026-11-25): 프론트 npm audit 7건 → 0건 — axios 1.21.1, react-router-dom 7.18.7, vite 6.4.6, vitest 4.1.12 (아래 프론트 "테스트 메모")
 - [x] 보안 검사 (2026-11-26, docker scout — `docker scout cves fs://<bootJar>` / `docker scout quickview <이미지>`, Critical·High 기준)

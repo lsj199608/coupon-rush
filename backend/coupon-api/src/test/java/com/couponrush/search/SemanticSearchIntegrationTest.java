@@ -47,7 +47,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 뜻 검색 (7단계 E3) — 실제 Postgres(pgvector) + 가짜 embedding-service(WireMock).
  * 쿠폰 벡터는 직접 넣고(축 방향 단위 벡터 → 뜻 점수를 정확히 정할 수 있다), 검색어 벡터는 스텁이 돌려준다.
- * 키워드 일치 OR 뜻 점수 ≥ 0.35, 가까운 순이 먼저, 상태·기간 조건은 그대로, embedding-service 문제면 키워드 결과 그대로.
+ * 키워드 일치 OR 뜻 점수 ≥ 기준값(0.32), 가까운 순이 먼저, 상태·기간 조건은 그대로, embedding-service 문제면 키워드 결과 그대로.
  * <p>
  * 바로 결과가 나오는 길(예산 소진 → 접수 자리 키워드 검색)과 AI 결과(COMPLETED) 길을 모두 본다.
  */
@@ -162,7 +162,7 @@ class SemanticSearchIntegrationTest {
         open("커피 할인", 0.6, 1);
         open("아메리카노 1+1", 0.9, 2);
         open("라떼 한 잔", 0.4, 3);
-        open("토스트 세트", 0.3, 4);        // 기준값(0.35) 아래
+        open("토스트 세트", 0.3, 4);        // 기준값(0.32) 아래
         open("노트북 특가", 0.0, 5);
         couponRepository.save(Coupon.create("커피 원두", 100, now.minus(Duration.ofHours(2)), now.plus(Duration.ofDays(1))));   // 벡터 없음 → 키워드로만
         stubQueryVector();
