@@ -100,6 +100,25 @@ services:
     # ports 없음: 공개 API 가 없고 8081(probe)·9081(관리 포트, 10-1)은 컨테이너 안에서만 쓴다
     restart: unless-stopped
 
+  # 임베딩 서비스 (7단계 E5, Python). 메모리 700~900MB 라 embedding 프로필로만 뜬다:
+  #   docker compose --profile embedding up -d --build
+  #   docker compose stop embedding-service            (이것만 끄기)
+  # 호스트에서 `uv run embedding-service` 로 띄울 때는 이 컨테이너를 켜지 않는다 (같은 8085 포트)
+  embedding-service:
+    profiles: ["embedding"]
+    build:
+      context: ../embedding-service
+    image: coupon-rush/embedding-service:local
+    container_name: coupon-rush-embedding-service
+    environment:
+      # `:?` 를 쓰지 않는다 — 꺼진 프로필까지 검사해 평소 up 을 막는다. 비어 있으면 서비스가 스스로 기동 실패 (로그에 이유)
+      EMBEDDING_API_TOKEN: ${EMBEDDING_API_TOKEN:-}
+    ports:
+      - "127.0.0.1:8085:8085"   # 호스트의 coupon-api(bootRun)가 부른다. 이 PC 밖에는 열지 않는다
+    # 측정: 기동 직후 679MB, 긴 글 32개씩 20번 뒤 912MB (2026-12-16) + 여유. 넘으면 이 컨테이너만 죽고 다시 뜬다
+    mem_limit: 1536m
+    restart: unless-stopped
+
   # ── 모니터링 (10-2) ──────────────────────────────────────────────────────────────
   # 기본 `docker compose up -d` 에는 포함되지 않고 monitoring 프로필로만 뜬다 (둘이 합쳐 메모리 수백 MB — 볼 때만 켠다):
   #   docker compose --profile monitoring up -d        → Prometheus http://localhost:9090, Grafana http://localhost:3000

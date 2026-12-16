@@ -189,6 +189,7 @@ coupon-api ─ HTTP /internal/embeddings ─▶ embedding-service (쿠폰 생성
 | redis | redis:8.12-alpine | localhost:6379 | |
 | kafka | apache/kafka:3.9.1 (KRaft 단일 노드) | localhost:9092 (컨테이너끼리 kafka:29092) | 데이터 KAFKA_LOG_DIRS 볼륨, 힙 512m |
 | llm-service (프로필 llm) | 직접 빌드 | 포트 없음 | 호스트 bootRun과 둘 중 하나만 |
+| embedding-service (프로필 embedding) | 직접 빌드 (모델 포함) | 127.0.0.1:8085 | 호스트 `uv run` 과 둘 중 하나만, 메모리 700~900MB |
 | prometheus · grafana · alertmanager (프로필 monitoring) | prom/prometheus v3.16.0 · grafana 13.3.2 · alertmanager v0.35.1 | 127.0.0.1:9090 · 3000 · 9093 | 호스트 bootRun 앱의 관리 포트 수집 |
 - 상세(Kafka 리스너·이미지 선택·서비스 이미지 Dockerfile): [docs/design/infra.md](docs/design/infra.md)
 
@@ -223,7 +224,7 @@ coupon-api ─ HTTP /internal/embeddings ─▶ embedding-service (쿠폰 생성
 - MCP 서버 실행: `cd backend; .\gradlew :mcp-server:bootRun` → http://localhost:8082/mcp (coupon-api 8080이 떠 있어야 도구가 동작)
 - 채팅 서버 실행: `cd backend; .\gradlew :web-chat-service:bootRun` → ws://localhost:8083/ws/web-chat (Redis·Postgres의 web_chat 데이터베이스 필요 — 처음 한 번 README 2-3의 20-web-chat-db.sh. 보내기는 coupon-api 티켓으로 연결한 회원만, 화면은 이벤트 상세의 채팅 — Vite 프록시 경유)
   두 번째 서버: `.\gradlew :web-chat-service:bootRun --args="--server.port=8084"`
-- 임베딩 서비스 실행(선택, 7단계 E): `cd embedding-service; python -m uv run embedding-service` → 8085(관리 9085). infra/.env의 EMBEDDING_API_TOKEN 필요,
+- 임베딩 서비스 실행(선택, 7단계 E): 컨테이너 `cd infra; docker compose --profile embedding up -d --build` 또는 호스트 `cd embedding-service; python -m uv run embedding-service` → 8085(관리 9085, 컨테이너는 안 엶). 둘 중 하나만. infra/.env의 EMBEDDING_API_TOKEN 필요,
   처음엔 모델 약 420MB를 Hugging Face 캐시에 받음. 테스트 `python -m uv run pytest` (실제 모델 없이: `-m "not model"`)
 - 결과 집계 배치 실행: `cd backend; .\gradlew :coupon-batch:bootRun --args="--targetDate=2026-11-07"` (인자 없으면 어제 KST, 다시 집계는 `--rerun`. COUPON_BATCH_DB_PASSWORD·coupon-api V12 필요)
 - 동기/비동기 바꾸기: `.env`에 `COUPON_ISSUE_MODE=sync` (기본 async) → bootRun 재시작

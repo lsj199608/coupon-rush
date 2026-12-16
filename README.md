@@ -284,7 +284,7 @@ http://localhost:5173 에 접속합니다. 프론트엔드에는 환경변수가
 모델 `jhgan/ko-sroberta-multitask`를 **ONNX Runtime으로 직접** 돌립니다(PyTorch 없음). 처음 실행할 때 모델 약 420MB를 Hugging Face 캐시
 (`%USERPROFILE%\.cache\huggingface`)에 받습니다.
 
-coupon-api는 이 서비스로 **쿠폰마다 벡터를 만들어 `coupon_embeddings` 표에 저장**합니다(E2). 검색에 쓰는 건 다음 작업(E3)입니다.
+coupon-api는 이 서비스로 **쿠폰마다 벡터를 만들어 `coupon_embeddings` 표에 저장**하고(E2), 검색할 때 검색어도 벡터로 바꿔 뜻이 가까운 쿠폰을 함께 찾습니다(E3).
 - 쿠폰을 만들면 커밋 직후 따로(가상 스레드) 계산 — 관리자 응답은 기다리지 않습니다.
 - 1분마다 채우기: 벡터가 없거나 모델이 다른 쿠폰을 채웁니다 (기존 쿠폰, 서비스가 꺼져 있던 동안 만든 쿠폰, 모델 교체).
 - coupon-api의 `.env`에 같은 `EMBEDDING_API_TOKEN`이 없으면 이 기능은 꺼집니다 (embedding-service 없이 지금처럼 개발 가능).
@@ -297,6 +297,16 @@ coupon-api는 이 서비스로 **쿠폰마다 벡터를 만들어 `coupon_embedd
 $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | % { $_.ToString('x2') })
 # 출력 예: 3f9a…(64자) → infra/.env 에  EMBEDDING_API_TOKEN=3f9a…
 ```
+
+**컨테이너로 실행** (Python 설치 없이, 처음엔 이미지를 만드느라 몇 분):
+
+```powershell
+cd infra
+docker compose --profile embedding up -d --build     # → 127.0.0.1:8085 (메모리 700~900MB)
+docker compose stop embedding-service                # 이것만 끄기
+```
+
+**직접 실행** (코드를 고칠 때) — 같은 8085 포트라 컨테이너와 **둘 중 하나만** 켭니다:
 
 ```powershell
 cd embedding-service

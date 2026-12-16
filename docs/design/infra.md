@@ -38,3 +38,5 @@ compose 구성, Kafka 설정, 서비스 이미지(8-1). Kubernetes는 [kubernete
 - HEALTHCHECK 는 8085 /readyz(모델을 다 읽어야 healthy), curl 이 없어 Python 으로. 토큰은 이미지에 넣지 않고 환경변수로.
 - 실행 단계에서 `apt-get upgrade`(기본 이미지에 아직 없는 Debian 보안 수정판). 캐시되므로 새 수정판은 `docker build --pull --no-cache-filter runtime …` 으로 받는다(모델은 다시 받지 않음).
   스캔(2026-12-16): Critical 0, High 1(perl CVE-2026-148636 — 수정판 없음, 서비스가 쓰지 않음).
+- compose(E5 ②): `embedding` 프로필(메모리 때문에 평소엔 안 뜸), 호스트의 coupon-api 가 부르므로 127.0.0.1:8085 만 연다. 관리 포트 9085 는 열지 않음(지표 수집은 E5 ④).
+  토큰은 `:?` 대신 `:-` (꺼진 프로필까지 검사하므로) — 비어 있으면 서비스가 로그에 이유를 남기고 재시작을 반복한다. 호스트 `uv run` 과 동시에 켜지 않는다(같은 포트).
