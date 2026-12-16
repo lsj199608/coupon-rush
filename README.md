@@ -395,6 +395,7 @@ foreach ($m in 'coupon-api','llm-service','mcp-server','web-chat-service','coupo
   docker build -f "backend/$m/Dockerfile" -t "coupon-rush/${m}:local" backend
 }
 docker build -t coupon-rush/frontend:local frontend   # npm run build 결과를 담은 Nginx (8080, 비root)
+docker build -t coupon-rush/embedding-service:local embedding-service   # Python + 모델 (1.35GB, 처음엔 모델 약 420MB 다운로드)
 ```
 
 모든 이미지는 root가 아닌 사용자로 실행됩니다(백엔드 uid 10001, 프론트 nginx uid 101). Docker Desktop Kubernetes(kubeadm 방식)는 로컬 이미지를 그대로 씁니다(저장소에 push 불필요).

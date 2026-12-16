@@ -1,0 +1,6 @@
+# 이미지에 필요한 것만 (전부 빼고 필요한 것만 되살린다) — Windows 용 .venv 가 섞이면 리눅스에서 안 돈다
+*
+!pyproject.toml
+!uv.lock
+!src
+**/__pycache__

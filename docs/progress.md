@@ -194,6 +194,12 @@
           테스트: Python 46 통과, coupon-api 검색 테스트 58 통과. 실제 확인: "커피" → 카페라떼 반값(0.365) 새로 나옴, "숙소" → 호텔 숙박, UNAVAILABLE 길 그대로.
           메모: 넓은 말("운동")·짧은 이름 쿠폰이 어디에나 끼는 문제·한 글자 검색어는 기준값으로 못 고침 — 상세 [design/llm-features.md](design/llm-features.md)의 "기준값 평가 (E4)".
     - [ ] E5) Dockerfile(모델 미리 넣기)·compose·k8s·모니터링·문서·수동 확인
+      - [x] ① 이미지 (2026-12-16): embedding-service/Dockerfile + .dockerignore — 라이브러리 → 모델 → 코드 순서(코드만 고치면 모델을 다시 받지 않음), 비root, 크기 1.35GB(압축 530MB).
+            확인(--network none 컨테이너): 5초 뒤 healthy, 토큰 없음·틀림 401, 정상 200, PC 에서 계산한 벡터와 차이 0, 토큰 환경변수 없으면 기동 실패, docker stop 1초(exit 0).
+            메모리 기동 직후 679MB → 긴 글 32개 × 20번 뒤 912MB (k8s 메모리 제한을 정할 때 참고). ONNX Runtime 사용 정보 전송(기본 켜짐) 끔.
+            상세 [design/infra.md](design/infra.md)의 "임베딩 서비스 이미지 (E5)".
+            취약점 검사(docker scout, 2026-12-16): Critical 0, High 6 → 1 (apt-get upgrade 로 openssl 3·glibc 2 해결). 남은 1건은 perl CVE-2026-148636(수정판 없음, 우리 서비스는 perl 을 안 씀).
+      - [ ] ② compose → ③ k8s → ④ 모니터링 → ⑤ 문서·수동 확인
 - [x] 보안 업데이트 (2026-11-25): 프론트 npm audit 7건 → 0건 — axios 1.21.1, react-router-dom 7.18.7, vite 6.4.6, vitest 4.1.12 (아래 프론트 "테스트 메모")
 - [x] 보안 검사 (2026-11-26, docker scout — `docker scout cves fs://<bootJar>` / `docker scout quickview <이미지>`, Critical·High 기준)
       ① Gradle: Boot 3.5.16이 3.5.x 마지막 공개판이라 루트 build.gradle에서 버전만 덮어씀 — tomcat 10.1.55 → 10.1.62, jackson 2.21.4 → 2.21.9,

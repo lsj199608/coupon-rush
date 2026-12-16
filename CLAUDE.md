@@ -243,7 +243,7 @@ coupon-api ─ HTTP /internal/embeddings ─▶ embedding-service (쿠폰 생성
 - 프론트 테스트 / 빌드: `npm test` / `npm run build` (tsc 타입 검사 + vite build)
 - 임베딩 서비스 테스트: `cd embedding-service; python -m uv run pytest` (Python 쪽은 Gradle과 따로 — `gradlew test`에 안 들어감)
 - 서비스 이미지 빌드(저장소 루트): `foreach ($m in 'coupon-api','llm-service','mcp-server','web-chat-service','coupon-batch') { docker build -f "backend/$m/Dockerfile" -t "coupon-rush/${m}:local" backend }`
-  + `docker build -t coupon-rush/frontend:local frontend`
+  + `docker build -t coupon-rush/frontend:local frontend` + `docker build -t coupon-rush/embedding-service:local embedding-service`(모델 포함 1.35GB)
 
 ### Kubernetes (로컬)
 - 시작: `powershell -ExecutionPolicy Bypass -File infra/k8s/local-setup.ps1` → `kubectl apply -k infra/k8s/overlays/local` → `kubectl get pods -n coupon-rush`

@@ -28,3 +28,13 @@ compose 구성, Kafka 설정, 서비스 이미지(8-1). Kubernetes는 [kubernete
   nginxinc/nginx-unprivileged:alpine은 9C/31H로 훨씬 많았다. nginx 단계에서 `apk upgrade`(zlib 1.4 수정판 — Critical 1 제거).
   이미지 스캔 결과(2026-11-26): 백엔드 4개는 spring-webmvc 2C(영향 없음, [../progress.md](../progress.md)의 보안 검사)만, 프론트는 High 2(libxml2·musl, 수정판 없음). 설정 frontend/nginx/default.conf(/healthz, /assets/ 1년 immutable, index.html no-cache, SPA try_files, server_tokens off).
   Docker HEALTHCHECK는 compose용이고 Kubernetes는 매니페스트 probe를 쓴다. mcp-server는 이미지 안에서도 127.0.0.1에만 열림 → 8-3에서 바꿈.
+
+## 임베딩 서비스 이미지 (E5)
+- `coupon-rush/embedding-service:local`, Dockerfile·컨텍스트 embedding-service/. python:3.12-slim-trixie 2단계: 만들기(uv 로 uv.lock 그대로 설치) → 실행(.venv·모델만 복사, uid 10001 app).
+- **모델(약 420MB)을 이미지에 넣는다** — 기동 때 받으면 시작이 느리고 Hugging Face 가 멈추면 못 뜬다. 대신 이미지 1.35GB(압축 530MB).
+- 순서는 라이브러리 → 모델 → 코드. 모델 이름·버전은 embedder.py 한 곳에만 두려고 그 파일만 먼저 COPY 해서 읽는다 → **embedder.py 를 고치면 모델을 다시 받는다**(약 3분), 다른 코드는 캐시 사용.
+- HF_HUB_OFFLINE=1: 실행 중 다운로드 금지. ORT_DISABLE_TELEMETRY=1: ONNX Runtime 1.32 공식 빌드가 사용 정보를 Microsoft 로 보내는 기본값을 끔 (PC 에서 `uv run` 으로 띄울 때는 적용 안 됨).
+- .venv 는 만든 경로와 같은 /app/.venv 에 둬야 한다(실행 스크립트에 경로가 박힘). .dockerignore 는 전부 빼고 pyproject.toml·uv.lock·src 만.
+- HEALTHCHECK 는 8085 /readyz(모델을 다 읽어야 healthy), curl 이 없어 Python 으로. 토큰은 이미지에 넣지 않고 환경변수로.
+- 실행 단계에서 `apt-get upgrade`(기본 이미지에 아직 없는 Debian 보안 수정판). 캐시되므로 새 수정판은 `docker build --pull --no-cache-filter runtime …` 으로 받는다(모델은 다시 받지 않음).
+  스캔(2026-12-16): Critical 0, High 1(perl CVE-2026-148636 — 수정판 없음, 서비스가 쓰지 않음).
