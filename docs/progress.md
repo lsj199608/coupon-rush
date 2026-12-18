@@ -60,7 +60,7 @@
   - [x] 관리자 이벤트 생성 폼(검증 + 생성 직후 Redis 재고 적재 확인), 모바일 반응형, 에러 바운더리, 404, 주요 흐름 테스트
   - [x] 실제 브라우저 수동 확인(로그인·발급·관리자·모바일 폭) 2026-11-07 — docs/manual-check.md 기록표
   - (선택, 미실시) Playwright E2E
-- [ ] 7. LLM 기능  ← 첫 기능(이벤트 문구 생성) 완료, 다음: 자연어 검색 → 챗봇. 설계: LLM은 별도 서비스(llm-service)로 분리, coupon-api ↔ llm-service는 Kafka 요청/응답,
+- [ ] 7. LLM 기능  ← **지금: E5 ③ k8s (아래 E 의미 검색)**. 문구 생성·자연어 검색·MCP·챗봇·채팅(D)·E1~E4 완료. 설계: LLM은 별도 서비스(llm-service)로 분리, coupon-api ↔ llm-service는 Kafka 요청/응답,
       DB는 coupon-api만(llm_requests), llm-service는 공개 포트 없음·LLM 키 단독 보유. Anthropic 공식 Java SDK, 기본·테스트는 fake 제공자
       (키 없으면 자동 fake). 레이트 리밋 사용자당 분 5회 / 일 50회, 마감 60초, 일일 토큰 예산 50,000(초과 시 거절, 사용량 Redis 기록).
       첫 기능: 관리자 이벤트 문구 생성 → 관리자가 확인·수정 후 저장 (V6 coupons.description, nullable)
@@ -204,7 +204,20 @@
             컨테이너 중지 → UNAVAILABLE·"커피" 키워드 결과 그대로·목록 200, 벡터 1줄을 지우고 다시 켜자 46초 뒤 채워짐. llm-service 는 끈 채라 검색은 모두 FALLBACK 경로로 확인.
             메모: 이날 compose up 때 redis 컨테이너가 두 번 다시 만들어져 데이터가 비었다(원인 모름, 재현 안 됨). compose redis 에 볼륨이 없던 탓 →
             2026-12-17 redis-data 볼륨 추가: down → up, 강제 재생성 뒤에도 값이 남는 것 확인.
-      - [ ] ③ k8s → ④ 모니터링 → ⑤ 문서·수동 확인
+      - [ ] ③ k8s ← **다음 작업** (계획 2026-12-16, 아직 시작 안 함 — infra/k8s 에 embedding 파일 없음)
+            - base/embedding-service.yaml: Deployment 1대 + Service(8085, 관리 9085 포트 이름 management), enableServiceLinks: false, 비root.
+              메모리 requests 약 1Gi / limits 1536Mi 안팎(측정 679~912MB), readiness·liveness 는 /readyz·/livez (모델 읽기 2~5초 → startupProbe 여유).
+            - local-setup.ps1 이 .env 의 EMBEDDING_API_TOKEN 으로 embedding-service Secret + coupon-api Secret 에도 같은 값. coupon-api 설정에 EMBEDDING_SERVICE_URL=http://embedding-service:8085.
+            - NetworkPolicy: coupon-api(와 지표 수집)만 들어오게. Docker Desktop 은 안 지킴 → 실제 차단은 EKS 에서만 확인 가능. 게이트웨이·밖으로는 안 냄.
+            - E2~E4 코드가 들어가게 coupon-api·frontend 이미지도 다시 빌드 + embedding 이미지. 메모리 빠듯 → 확인하는 동안 compose 끔.
+            - 확인: http://localhost 검색 "야식" → 치킨(semantic USED), embedding Pod 0대로 → UNAVAILABLE·키워드 결과, 다시 늘리면 1분 안에 벡터 채움.
+      - [ ] ④ 모니터링(PodMonitor·대시보드·알림) → ⑤ 문서·수동 확인(manual-check 기록표) → E 완료
+      - **다른 PC에서 E 이어서 할 때** (git 에 없는 것 주의):
+        ① infra/.env 에 `EMBEDDING_API_TOKEN` (아무 난수, README 2-6 명령 — PC 마다 달라도 됨. 없으면 embedding-service 가 재시작 반복, coupon-api 는 뜻 검색 꺼짐)
+        ② 이미지는 git 에 없다 → `docker compose --profile embedding up -d --build` 또는 README "서비스 이미지 빌드"(처음엔 모델 약 420MB, 몇 분)
+        ③ 2026-12-17 이전 compose 를 쓰던 PC 는 첫 `docker compose up` 때 redis 가 볼륨을 붙여 다시 만들어지며 **한 번 비워진다**(정상 — 로그인 다시, 진행 중 쿠폰은
+           `POST /api/admin/coupons/{id}/stock/sync`). 쿠폰·발급 기록은 Postgres 라 그대로
+        ④ 로컬 쿠폰 벡터가 없어도 coupon-api 가 1분마다 채운다. Python 으로 직접 실행·테스트하려면 CLAUDE.md "새 PC에서 시작하기" 5번(uv)
 - [x] 보안 업데이트 (2026-11-25): 프론트 npm audit 7건 → 0건 — axios 1.21.1, react-router-dom 7.18.7, vite 6.4.6, vitest 4.1.12 (아래 프론트 "테스트 메모")
 - [x] 보안 검사 (2026-11-26, docker scout — `docker scout cves fs://<bootJar>` / `docker scout quickview <이미지>`, Critical·High 기준)
       ① Gradle: Boot 3.5.16이 3.5.x 마지막 공개판이라 루트 build.gradle에서 버전만 덮어씀 — tomcat 10.1.55 → 10.1.62, jackson 2.21.4 → 2.21.9,

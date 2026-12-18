@@ -204,7 +204,8 @@ MCP 클라이언트 ─ POST/GET /mcp (Streamable HTTP, 세션 헤더 Mcp-Sessio
   (uvicorn은 메인 스레드에서만 종료 신호를 받음). 서비스 포트에 지표·문서(/docs) 없음.
 - 지표: embedding_requests_total{outcome=success|invalid|unauthorized|not_ready|error}, embedding_texts_total{kind}, embedding_duration_seconds{kind} — 기동 때 모든 값으로 미리 생성.
   프로세스 메모리·CPU 지표는 Linux(컨테이너)에서만 값이 나온다.
-- EMBEDDING_API_TOKEN이 비면 기동 실패. 모델 파일은 Hugging Face 캐시(로컬 `%USERPROFILE%\.cache\huggingface`), 컨테이너는 E5에서 이미지에 미리 넣는다.
+- EMBEDDING_API_TOKEN이 비면 기동 실패. 모델 파일은 Hugging Face 캐시(로컬 `%USERPROFILE%\.cache\huggingface`), 컨테이너는 이미지에 미리 넣는다 —
+  이미지·compose(E5 ①②)는 [infra.md](infra.md)의 "임베딩 서비스 이미지 (E5)", 진행·다음(k8s) 계획은 [../progress.md](../progress.md)의 E5.
 - 테스트(pytest 41개): test_api.py 30(가짜 모델 — 정상·접두어·인증 401·토큰을 본문보다 먼저·입력 400 9종·깨진 JSON·준비 전 503·연습 계산·읽기 실패 livez 503·500 형식·동시 16·관리 포트·지표 0부터·결과별 집계·서비스 포트에 지표 없음),
   test_embedder.py 11(실제 모델, `-m model` — 768·정규화·이름@버전·접두어 없음·같은 글 같은 값·빈칸 무관·128조각 자르기·검색어 5개 정답이 맨 위).
 - Windows 메모: HF 캐시가 심볼릭 링크를 못 써 경고(HF_HUB_DISABLE_SYMLINKS_WARNING=1로 끔) — 동작은 같고 복사본으로 저장.
