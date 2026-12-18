@@ -202,7 +202,8 @@
       - [x] ② compose (2026-12-16): embedding-service 를 embedding 프로필로 추가 — 127.0.0.1:8085 만 열기, 토큰만 넘김, mem_limit 1536m. Java 코드 변화 없음.
             확인: 평소 up 에는 안 뜸(토큰이 비어도 구성 검사 통과), 토큰을 비우고 켜면 이유를 로그에 남기고 계속 재시작. coupon-api bootRun + 컨테이너로 "야식" → 치킨 쿠폰(semantic USED),
             컨테이너 중지 → UNAVAILABLE·"커피" 키워드 결과 그대로·목록 200, 벡터 1줄을 지우고 다시 켜자 46초 뒤 채워짐. llm-service 는 끈 채라 검색은 모두 FALLBACK 경로로 확인.
-            메모: 이날 compose up 때 redis 컨테이너가 두 번 다시 만들어져 데이터가 비었다(원인 모름, 재현 안 됨). compose redis 는 볼륨이 없어 컨테이너를 다시 만들면 데이터가 사라진다.
+            메모: 이날 compose up 때 redis 컨테이너가 두 번 다시 만들어져 데이터가 비었다(원인 모름, 재현 안 됨). compose redis 에 볼륨이 없던 탓 →
+            2026-12-17 redis-data 볼륨 추가: down → up, 강제 재생성 뒤에도 값이 남는 것 확인.
       - [ ] ③ k8s → ④ 모니터링 → ⑤ 문서·수동 확인
 - [x] 보안 업데이트 (2026-11-25): 프론트 npm audit 7건 → 0건 — axios 1.21.1, react-router-dom 7.18.7, vite 6.4.6, vitest 4.1.12 (아래 프론트 "테스트 메모")
 - [x] 보안 검사 (2026-11-26, docker scout — `docker scout cves fs://<bootJar>` / `docker scout quickview <이미지>`, Critical·High 기준)

@@ -304,6 +304,7 @@ $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create
 cd infra
 docker compose --profile embedding up -d --build     # → 127.0.0.1:8085 (메모리 700~900MB)
 docker compose stop embedding-service                # 이것만 끄기
+docker compose --profile embedding down              # 전부 내리기 (프로필을 빼면 다음에 켤 때 network not found, 데이터는 볼륨에 남음)
 ```
 
 **직접 실행** (코드를 고칠 때) — 같은 8085 포트라 컨테이너와 **둘 중 하나만** 켭니다:

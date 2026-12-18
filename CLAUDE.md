@@ -186,7 +186,7 @@ coupon-api ─ HTTP /internal/embeddings ─▶ embedding-service (쿠폰 생성
 | 서비스 | 이미지 | 주소 | 비고 |
 |---|---|---|---|
 | postgres | pgvector/pgvector:pg17 | localhost:5432 | DB coupon_rush + web_chat(전용 계정), 계정 coupon_batch. 초기화 infra/postgres/*.sh(빈 볼륨 첫 생성 때만) |
-| redis | redis:8.12-alpine | localhost:6379 | |
+| redis | redis:8.12-alpine | localhost:6379 | 데이터 redis-data 볼륨 |
 | kafka | apache/kafka:3.9.1 (KRaft 단일 노드) | localhost:9092 (컨테이너끼리 kafka:29092) | 데이터 KAFKA_LOG_DIRS 볼륨, 힙 512m |
 | llm-service (프로필 llm) | 직접 빌드 | 포트 없음 | 호스트 bootRun과 둘 중 하나만 |
 | embedding-service (프로필 embedding) | 직접 빌드 (모델 포함) | 127.0.0.1:8085 | 호스트 `uv run` 과 둘 중 하나만, 메모리 700~900MB |

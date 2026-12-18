@@ -12,6 +12,10 @@ compose 구성, Kafka 설정, 서비스 이미지(8-1). Kubernetes는 [kubernete
   `%USERPROFILE%.wslconfig` 에 [experimental] autoMemoryReclaim=gradual(Docker VM 이 쥔 리눅스 캐시를 Windows 에 돌려줌, 원본 .wslconfig.bak-20261206)도 넣었다 — PC 설정이라 git 에 없음.
 - Kafka 데이터 위치는 KAFKA_LOG_DIRS=/var/lib/kafka/data (볼륨). 이미지 기본값 /tmp/kraft-combined-logs라서 7단계 전까지는 볼륨이 쓰이지 않아
   컨테이너를 다시 만들면 토픽·오프셋이 사라졌다 (재시작은 괜찮았음). 토픽은 각 앱이 기동 시 NewTopic으로 다시 만든다.
+- Redis 데이터는 redis-data 볼륨(/data, 2026-12-17). 전에는 볼륨이 없어 컨테이너를 다시 만들면 재고·세션·사용량이 비었다. 저장은 기본 RDB 스냅샷이라
+  강제 종료면 마지막 스냅샷 뒤의 변경은 잃을 수 있다(클러스터 Redis 는 AOF). `docker compose down` 은 볼륨을 남기고 `down -v` 는 지운다.
+- 프로필 서비스(embedding·llm·monitoring)를 켰던 적이 있으면 `down` 에도 그 `--profile` 을 붙인다 — 안 붙이면 그 컨테이너만 남고 네트워크는 지워져
+  다음 up 이 `network … not found` 로 실패한다(2026-12-17 embedding 으로 확인). 이미 그렇게 됐으면 `docker compose --profile embedding rm -f embedding-service` 후 다시 up.
 - llm-service 컨테이너(`docker compose --profile llm up -d --build`): 빌드 컨텍스트 backend/, Dockerfile은 llm-service/Dockerfile,
   .dockerignore가 build·.gradle·coupon-api/src 제외. 환경변수는 LLM_*·Kafka·Redis만 넘기고 .env를 통째로 주지 않는다(비밀값 분리).
   포트를 열지 않는다. 호스트 bootRun과 동시에 켜지 않는다(같은 컨슈머 그룹).
