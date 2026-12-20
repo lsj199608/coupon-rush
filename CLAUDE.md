@@ -196,7 +196,7 @@ coupon-api ─ HTTP /internal/embeddings ─▶ embedding-service (쿠폰 생성
 ### 로컬 Kubernetes (Docker Desktop, **kubeadm** 방식)
 - 매니페스트 = 평범한 YAML + Kustomize: infra/k8s/base + overlays/local(·aws). 앱·데이터 저장소엔 Helm 안 씀(모니터링만 Helm). 네임스페이스 coupon-rush.
 - 데이터 저장소: Postgres·Redis(AOF)·Kafka StatefulSet + PVC. 주소 postgres:5432, redis:6379, kafka-0.kafka.coupon-rush.svc.cluster.local:9092.
-- 앱: coupon-api·web-chat-service 2대(rolling update + graceful shutdown + PDB, 스케줄러는 ShedLock), llm-service·mcp-server 1대, coupon-batch CronJob(매일 03:00 KST).
+- 앱: coupon-api·web-chat-service 2대(rolling update + graceful shutdown + PDB, 스케줄러는 ShedLock), llm-service·mcp-server·embedding-service 1대, coupon-batch CronJob(매일 03:00 KST).
   설정은 base/kustomization.yaml configMapGenerator(application.yml을 환경변수로 덮어씀), 비밀값은 local-setup.ps1이 .env에서 앱마다 Secret.
 - 입구: gateway(프론트 이미지 = 정적 파일 + Nginx 리버스 프록시) Service LoadBalancer → **http://localhost**. 상세 조회 1초 캐시, 백엔드 keepalive.
 - 데이터는 compose와 따로다(PC마다도 따로). 상세 [docs/design/kubernetes.md](docs/design/kubernetes.md)

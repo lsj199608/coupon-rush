@@ -60,7 +60,7 @@
   - [x] 관리자 이벤트 생성 폼(검증 + 생성 직후 Redis 재고 적재 확인), 모바일 반응형, 에러 바운더리, 404, 주요 흐름 테스트
   - [x] 실제 브라우저 수동 확인(로그인·발급·관리자·모바일 폭) 2026-11-07 — docs/manual-check.md 기록표
   - (선택, 미실시) Playwright E2E
-- [ ] 7. LLM 기능  ← **지금: E5 ③ k8s (아래 E 의미 검색)**. 문구 생성·자연어 검색·MCP·챗봇·채팅(D)·E1~E4 완료. 설계: LLM은 별도 서비스(llm-service)로 분리, coupon-api ↔ llm-service는 Kafka 요청/응답,
+- [ ] 7. LLM 기능  ← **지금: E5 ④ 모니터링 (아래 E 의미 검색)**. 문구 생성·자연어 검색·MCP·챗봇·채팅(D)·E1~E4 완료. 설계: LLM은 별도 서비스(llm-service)로 분리, coupon-api ↔ llm-service는 Kafka 요청/응답,
       DB는 coupon-api만(llm_requests), llm-service는 공개 포트 없음·LLM 키 단독 보유. Anthropic 공식 Java SDK, 기본·테스트는 fake 제공자
       (키 없으면 자동 fake). 레이트 리밋 사용자당 분 5회 / 일 50회, 마감 60초, 일일 토큰 예산 50,000(초과 시 거절, 사용량 Redis 기록).
       첫 기능: 관리자 이벤트 문구 생성 → 관리자가 확인·수정 후 저장 (V6 coupons.description, nullable)
@@ -204,14 +204,16 @@
             컨테이너 중지 → UNAVAILABLE·"커피" 키워드 결과 그대로·목록 200, 벡터 1줄을 지우고 다시 켜자 46초 뒤 채워짐. llm-service 는 끈 채라 검색은 모두 FALLBACK 경로로 확인.
             메모: 이날 compose up 때 redis 컨테이너가 두 번 다시 만들어져 데이터가 비었다(원인 모름, 재현 안 됨). compose redis 에 볼륨이 없던 탓 →
             2026-12-17 redis-data 볼륨 추가: down → up, 강제 재생성 뒤에도 값이 남는 것 확인.
-      - [ ] ③ k8s ← **다음 작업** (계획 2026-12-16, 아직 시작 안 함 — infra/k8s 에 embedding 파일 없음)
-            - base/embedding-service.yaml: Deployment 1대 + Service(8085, 관리 9085 포트 이름 management), enableServiceLinks: false, 비root.
-              메모리 requests 약 1Gi / limits 1536Mi 안팎(측정 679~912MB), readiness·liveness 는 /readyz·/livez (모델 읽기 2~5초 → startupProbe 여유).
-            - local-setup.ps1 이 .env 의 EMBEDDING_API_TOKEN 으로 embedding-service Secret + coupon-api Secret 에도 같은 값. coupon-api 설정에 EMBEDDING_SERVICE_URL=http://embedding-service:8085.
-            - NetworkPolicy: coupon-api(와 지표 수집)만 들어오게. Docker Desktop 은 안 지킴 → 실제 차단은 EKS 에서만 확인 가능. 게이트웨이·밖으로는 안 냄.
-            - E2~E4 코드가 들어가게 coupon-api·frontend 이미지도 다시 빌드 + embedding 이미지. 메모리 빠듯 → 확인하는 동안 compose 끔.
-            - 확인: http://localhost 검색 "야식" → 치킨(semantic USED), embedding Pod 0대로 → UNAVAILABLE·키워드 결과, 다시 늘리면 1분 안에 벡터 채움.
-      - [ ] ④ 모니터링(PodMonitor·대시보드·알림) → ⑤ 문서·수동 확인(manual-check 기록표) → E 완료
+      - [x] ③ k8s (2026-12-20): base/embedding-service.yaml(1대, Service 8085, NetworkPolicy) + local-setup.ps1 Secret 2곳 + overlays/aws·aws-setup/teardown 에도 추가.
+            설계·메모리 측정은 [design/kubernetes.md](design/kubernetes.md)의 "임베딩 서비스". 확인(로컬 클러스터, http://localhost): 검색 "야식" → 치킨 쿠폰(semantic USED),
+            0대 → UNAVAILABLE·"커피" 키워드 결과·목록·상세 200, 벡터 1줄을 지우고 다시 1대 → 7초 뒤 Ready·38초 뒤 채워짐, 토큰 없음·틀림 401, 게이트웨이로는 안 닿음.
+            NetworkPolicy 실제 차단과 AWS 쪽은 EKS 에서만 확인 가능 — 아직 안 함.
+            메모: 10-1 이전에 만든 로컬 이미지는 /livez·관리 포트가 없어 새 매니페스트로 안 뜬다 → 이미지 7개를 모두 다시 빌드.
+      - [ ] ④ 모니터링(PodMonitor·대시보드·알림) ← **다음 작업** → ⑤ 문서·수동 확인(manual-check 기록표) → E 완료
+      - **알려진 점 — 고치지 않기로 함 (2026-12-20)**: 검색 화면은 같은 검색어 결과를 브라우저 메모리(TanStack Query)에 5분간 재사용한다
+            (useEventSearch.ts reuseMs — 상세 → 뒤로 때 LLM 비용·한도를 아끼려고). 정상·장애 결과를 구분하지 않아서, embedding-service 가 꺼졌을 때 받은
+            결과(semantic UNAVAILABLE)도 남아 복구 뒤 같은 탭에서 다시 검색하면 최대 5분간 옛 결과가 보인다. 새로고침(F5)하면 바로 풀린다 — 장애 시험 때 주의.
+            고친다면: UNAVAILABLE 결과만 재사용하지 않게(staleTime 0) + 테스트.
       - **다른 PC에서 E 이어서 할 때** (git 에 없는 것 주의):
         ① infra/.env 에 `EMBEDDING_API_TOKEN` (아무 난수, README 2-6 명령 — PC 마다 달라도 됨. 없으면 embedding-service 가 재시작 반복, coupon-api 는 뜻 검색 꺼짐)
         ② 이미지는 git 에 없다 → `docker compose --profile embedding up -d --build` 또는 README "서비스 이미지 빌드"(처음엔 모델 약 420MB, 몇 분)

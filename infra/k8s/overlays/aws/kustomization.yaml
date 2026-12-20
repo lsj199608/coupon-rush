@@ -28,6 +28,9 @@ images:
   - name: coupon-rush/coupon-batch
     newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/coupon-batch
     newTag: aws
+  - name: coupon-rush/embedding-service
+    newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/embedding-service
+    newTag: aws
   - name: coupon-rush/frontend
     newName: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/coupon-rush/frontend
     newTag: aws
@@ -53,7 +56,7 @@ configMapGenerator:
       - default.conf=gateway/default.conf
 
 patches:
-  # 앱 Deployment 5개(컨테이너 하나씩) 모두 — 같은 태그를 다시 push 해도 새로 받게
+  # 앱 Deployment 6개(컨테이너 하나씩) 모두 — 같은 태그를 다시 push 해도 새로 받게
   - target:
       kind: Deployment
     patch: |-

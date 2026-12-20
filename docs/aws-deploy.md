@@ -119,7 +119,7 @@ cert-manager ─ Let's Encrypt (HTTP-01) ─▶ Secret gateway-tls (갱신도 ce
      → `eksctl create nodegroup -f …` → `aws eks update-kubeconfig --name coupon-rush --region ap-southeast-2 --alias coupon-rush-eks`
      → `eksctl create addon -f …` → `eksctl create podidentityassociation -f …`
 2. aws-setup.ps1
-   1. ECR 저장소 5개(없을 때만) → docker 로그인 → 이미지 5개 빌드 + `:aws` push
+   1. ECR 저장소 7개(없을 때만) → docker 로그인 → 이미지 7개 빌드 + `:aws` push
    2. 네임스페이스·Secret·postgres-init ConfigMap (local-setup.ps1과 같은 일 → 재사용)
    3. AWS Load Balancer Controller(Helm) + cert-manager(공식 릴리스 YAML, 버전 고정) 설치
    4. overlay의 `ACCOUNT_ID`를 실제 계정 ID로 바꿔 적용 (`kubectl kustomize … | 치환 | kubectl apply -f -`)

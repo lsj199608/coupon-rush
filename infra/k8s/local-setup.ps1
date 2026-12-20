@@ -1,4 +1,4 @@
-﻿# 로컬 Kubernetes 준비 (8단계): 네임스페이스 + Secret(postgres, 앱 4개) + ConfigMap postgres-init 을 만든다(이미 있으면 갱신). 여러 번 실행해도 된다.
+﻿# 로컬 Kubernetes 준비 (8단계): 네임스페이스 + Secret(postgres, 앱 6개) + ConfigMap postgres-init 을 만든다(이미 있으면 갱신). 여러 번 실행해도 된다.
 # Secret 값을 바꾼 뒤에는 앱이 다시 읽도록 `kubectl rollout restart deploy -n coupon-rush` (Secret 은 기동 때만 환경변수로 들어감)
 #   powershell -ExecutionPolicy Bypass -File infra/k8s/local-setup.ps1
 #   그다음 kubectl apply -k infra/k8s/overlays/local
@@ -75,6 +75,7 @@ Set-Secret 'postgres' @{
 # 3. 앱 Secret (8-3) — 앱마다 그 앱이 읽는 비밀값만. 비밀이 아닌 설정은 base/kustomization.yaml 의 configMapGenerator
 $internalToken = Get-Optional 'INTERNAL_API_TOKEN' '챗봇의 "내 쿠폰" 조회(내부 API)가 꺼집니다'
 $mcpToken      = Get-Optional 'MCP_SERVICE_TOKEN' '챗봇이 mcp-server 도구를 못 씁니다'
+$embeddingToken = Get-Optional 'EMBEDDING_API_TOKEN' '뜻 검색이 꺼지고 embedding-service 가 뜨지 않습니다(재시작 반복)'
 
 Set-Secret 'coupon-api' @{
     POSTGRES_DB          = Get-Required 'POSTGRES_DB'
@@ -88,6 +89,7 @@ Set-Secret 'coupon-api' @{
     GOOGLE_CLIENT_ID     = Get-Required 'GOOGLE_CLIENT_ID'
     GOOGLE_CLIENT_SECRET = Get-Required 'GOOGLE_CLIENT_SECRET'
     INTERNAL_API_TOKEN   = $internalToken
+    EMBEDDING_API_TOKEN  = $embeddingToken   # 7단계 E5 — 비면 뜻 검색만 꺼짐
 }
 Set-Secret 'llm-service' @{
     MCP_SERVICE_TOKEN = $mcpToken
@@ -100,6 +102,9 @@ Set-Secret 'mcp-server' @{
 Set-Secret 'coupon-batch' @{   # 9단계 CronJob — 배치 계정 비밀번호만 (coupon-api 계정은 주지 않는다)
     POSTGRES_DB              = Get-Required 'POSTGRES_DB'
     COUPON_BATCH_DB_PASSWORD = Get-Required 'COUPON_BATCH_DB_PASSWORD'
+}
+Set-Secret 'embedding-service' @{
+    EMBEDDING_API_TOKEN = $embeddingToken
 }
 Set-Secret 'web-chat-service' @{
     WEB_CHAT_DB_USER     = $(if ($values['WEB_CHAT_DB_USER']) { $values['WEB_CHAT_DB_USER'] } else { 'web_chat' })

@@ -21,6 +21,7 @@ resources:
   - llm-service.yaml
   - mcp-server.yaml
   - web-chat-service.yaml
+  - embedding-service.yaml   # 7단계 E5 (Python, 검색용 벡터)
   # 8-4 입구 (Nginx: 정적 파일 + 리버스 프록시, http://localhost)
   - gateway.yaml
   # 8-5 계획된 중단에서도 최소 1대 (coupon-api·web-chat-service)
@@ -40,6 +41,7 @@ configMapGenerator:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - KAFKA_BOOTSTRAP_SERVERS=kafka-0.kafka.coupon-rush.svc.cluster.local:9092
+      - EMBEDDING_SERVICE_URL=http://embedding-service:8085
       - FRONTEND_OAUTH2_REDIRECT_URI=http://localhost/oauth/callback
       # 게이트웨이가 보내는 X-Forwarded-* 를 믿는다 (Tomcat RemoteIpValve — 사설망 주소에서 온 요청만):
       # OAuth redirect_uri 의 {baseUrl} = http://localhost, getRemoteAddr = 브라우저 IP (비로그인 검색 한도)

@@ -415,13 +415,13 @@ docker build -t coupon-rush/embedding-service:local embedding-service   # Python
 
 평소 개발은 위의 compose + bootRun + `npm run dev`가 빠릅니다. 이 방법은 "배포하면 이렇게 돈다"를 확인할 때 씁니다. 데이터(DB·Redis·Kafka)는 compose와 **따로**입니다.
 
-준비: Docker Desktop → Settings → Kubernetes → Enable(**kubeadm** 방식 — kind 방식은 로컬 이미지를 못 씀), 위 "서비스 이미지 빌드"로 이미지 6개.
+준비: Docker Desktop → Settings → Kubernetes → Enable(**kubeadm** 방식 — kind 방식은 로컬 이미지를 못 씀), 위 "서비스 이미지 빌드"로 이미지 7개.
 소셜 로그인을 하려면 각 제공자 콘솔에 `http://localhost/login/oauth2/code/{kakao|naver|google}`도 등록합니다(기존 8080 주소는 bootRun용으로 그대로).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File infra/k8s/local-setup.ps1   # 네임스페이스 + Secret(infra/.env에서) + ConfigMap
-kubectl apply -k infra/k8s/overlays/local                            # Postgres·Redis·Kafka + 앱 4개 + 게이트웨이 + 결과 집계 CronJob
-kubectl get pods -n coupon-rush                                      # 8개 모두 Running(1/1)
+kubectl apply -k infra/k8s/overlays/local                            # Postgres·Redis·Kafka + 앱 5개(임베딩 서비스 포함) + 게이트웨이 + 결과 집계 CronJob
+kubectl get pods -n coupon-rush                                      # 11개 모두 Running(1/1)
 ```
 
 브라우저: **http://localhost** (게이트웨이 Nginx가 화면 + /api 등을 각 서비스로 나눔).

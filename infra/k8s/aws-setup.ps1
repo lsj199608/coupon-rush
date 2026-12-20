@@ -31,7 +31,7 @@ try {
     # 같은 태그(aws)를 다시 push 하면 예전 이미지는 태그 없는 이미지가 된다 → 하루 뒤 지워 저장 요금이 쌓이지 않게
     $policyFile = Join-Path ([IO.Path]::GetTempPath()) 'coupon-rush-ecr-lifecycle.json'
     [IO.File]::WriteAllText($policyFile, '{"rules":[{"rulePriority":1,"description":"untagged 1 day","selection":{"tagStatus":"untagged","countType":"sinceImagePushed","countUnit":"days","countNumber":1},"action":{"type":"expire"}}]}', $Utf8NoBom)
-    foreach ($name in $AppImages + 'frontend') {
+    foreach ($name in $AppImages + 'frontend' + 'embedding-service') {
         $repo = "coupon-rush/$name"
         if (-not (Get-NativeOutput { aws ecr describe-repositories --repository-names $repo --query 'repositories[0].repositoryName' --output text })) {
             Invoke-Native "ECR 저장소 $repo 생성" { aws ecr create-repository --repository-name $repo --image-scanning-configuration scanOnPush=true --output text --query 'repository.repositoryUri' }
@@ -52,6 +52,9 @@ try {
         }
         $tag = "$registry/coupon-rush/frontend:aws"
         Invoke-Native 'frontend 이미지 빌드' { docker build --platform linux/amd64 -t $tag frontend }
+        $tags += $tag
+        $tag = "$registry/coupon-rush/embedding-service:aws"   # Python + 모델 (7단계 E5, 1.35GB)
+        Invoke-Native 'embedding-service 이미지 빌드' { docker build --platform linux/amd64 -t $tag embedding-service }
         $tags += $tag
 
         # ECR push 는 임시 Docker 설정 폴더에서, docker login 없이 (2026-12-02 이 PC에서 겪음):

@@ -1,0 +1,108 @@
+# embedding-service (7단계 E5 ③) — 글 → 벡터 (Python, 모델은 이미지 안에). 클러스터 안 주소 http://embedding-service:8085
+# 부르는 쪽은 coupon-api 하나(X-Internal-Token). 게이트웨이·밖으로는 내보내지 않는다.
+# 이 Pod 가 없어도 검색은 키워드 결과로 동작하고 쿠폰 벡터는 다시 뜬 뒤 1분마다 채워진다 → 1대면 충분, PDB 도 두지 않는다
+apiVersion: v1
+kind: Service
+metadata:
+  name: embedding-service
+spec:
+  selector:
+    app.kubernetes.io/name: embedding-service
+  ports:
+    - name: http
+      port: 8085
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: embedding-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: embedding-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: embedding-service
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: embedding-service
+          image: coupon-rush/embedding-service:local
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef: { name: embedding-service }   # EMBEDDING_API_TOKEN 하나 — 비어 있으면 기동 실패(로그에 이유)
+          ports:
+            - name: http
+              containerPort: 8085
+            # 관리 포트 — /actuator/health·/actuator/prometheus. 다른 앱처럼 Service 에는 넣지 않는다 (Prometheus 가 Pod 주소로 직접 읽음)
+            - name: management
+              containerPort: 9085
+          # /livez = 모델 읽기 실패면 503(→ 재시작), /readyz = 모델을 다 읽어야 200(그 전엔 요청을 안 받음).
+          # 모델 읽기는 2~5초지만 느린 CPU·배포 중 부하를 생각해 최대 120초 기다린다
+          startupProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 60
+          # timeout 3초(기본 1초): 긴 글 묶음을 계산하는 동안 CPU 를 다 써 응답이 늦어도 재시작시키지 않게
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          # 측정: 기동 직후 679MB, 긴 글 32개씩 20번 뒤 912MB (2026-12-16). 상한은 compose 의 mem_limit 과 같게
+          resources:
+            requests: { cpu: 200m, memory: 1Gi }
+            limits: { memory: 1536Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# coupon-api 만 8085 로, Prometheus(네임스페이스 monitoring)만 관리 포트 9085 로.
+# Docker Desktop 은 NetworkPolicy 를 지키지 않는다(mcp-server.yaml 설명) — 실제 차단은 EKS 에서만
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: embedding-service-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: embedding-service
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: coupon-api
+      ports:
+        - protocol: TCP
+          port: 8085
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9085

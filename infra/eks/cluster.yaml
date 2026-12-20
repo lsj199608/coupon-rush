@@ -43,6 +43,6 @@ managedNodeGroups:
     desiredCapacity: 2
     minSize: 2
     maxSize: 2
-    volumeSize: 30              # 노드 자체 디스크(GB) — 이미지 5개 + OS
+    volumeSize: 30              # 노드 자체 디스크(GB) — 이미지 7개 + OS
     volumeType: gp3
     # spot: true                # 온디맨드로 시작. 나중에 노드 회수 실험 때 켜기

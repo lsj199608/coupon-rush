@@ -37,6 +37,14 @@
   - 클러스터 DB는 compose DB와 별개(빈 DB에서 Flyway V1~). 로그인은 8-4 입구 전까지 불가 → 확인은 시험 회원 + Secret의 JWT_SECRET으로 직접 서명한 access token
     (jjwt는 키 길이로 HS256/384/512, claims sub·token_type=access·jti·role·exp). 사람 MCP 클라이언트는 `kubectl port-forward -n coupon-rush svc/mcp-server 8082:8082`.
   - PowerShell 5.1로 kubectl exec -i 에 한글을 파이프하면 `$OutputEncoding`(기본 ASCII) 때문에 ?로 깨진다 → `$OutputEncoding = New-Object Text.UTF8Encoding($false)`.
+- **임베딩 서비스 (7단계 E5 ③, 2026-12-20)**: base/embedding-service.yaml — Deployment 1대 + Service embedding-service:8085 + NetworkPolicy(coupon-api → 8085, Prometheus → 9085). mcp-server 와 같은 틀.
+  - 1대·PDB 없음: 꺼져도 검색은 키워드 결과로 동작하고 벡터는 다시 뜬 뒤 채워진다. 관리 포트 9085 는 다른 앱처럼 Service 에 넣지 않는다(컨테이너 포트 이름 management 만).
+  - 토큰: local-setup.ps1 이 EMBEDDING_API_TOKEN 을 Secret `embedding-service`·`coupon-api` 두 곳에. 주소는 coupon-api-config 의 EMBEDDING_SERVICE_URL.
+  - probe: startup = /readyz(모델 읽기 약 3초, 최대 120초), liveness 는 timeout 3초(계산 중 CPU 를 다 써 늦어도 재시작하지 않게). 읽기 전용 루트·uid 10001 로 문제없이 뜬다(/tmp 만 쓰기).
+  - 메모리 요청 1Gi / 상한 1536Mi. 측정: 기동 직후 714MiB, 긴 글 32개 묶음을 이어서 보내면 실제 사용(anon) 약 920MiB + 파일 캐시 약 430MiB = 합계 1360MiB.
+    32개 묶음 3개를 동시에 보내면 anon 1281MiB 까지 늘고 합계가 상한에 닿지만 캐시가 비워져 OOM 은 없었다. 평소 부하는 묶음 1개(채우기, ShedLock) + 검색어 1개씩이라 여유가 있다.
+    → 메모리 알림(E5 ④)은 캐시가 섞인 합계가 아니라 실제 사용 기준으로 볼 것. 동시에 큰 묶음을 보내는 기능이 생기면 상한부터 다시 잰다.
+  - base 는 AWS 도 같이 쓰므로 overlays/aws 이미지 주소와 aws-setup.ps1 빌드·push 목록에도 넣었다(빠지면 EKS 에서 이미지를 못 받는다). EKS 에서는 아직 실행하지 않음.
 - **게이트웨이 (8-4)**: base/gateway.yaml — Deployment gateway(이미지 coupon-rush/frontend:local = 프론트 정적 파일 + Nginx) + Service **LoadBalancer 80 → 8080**
   (Docker Desktop은 LoadBalancer를 PC의 localhost에 연다 → 브라우저 http://localhost). 클러스터의 유일한 입구.
   - 설정 frontend/nginx/: default.conf(라우팅·캐시) + snippets 두 개 — proxy-headers.conf(Host·X-Forwarded-*), security-headers.conf(nosniff·X-Frame-Options DENY·Referrer-Policy).
