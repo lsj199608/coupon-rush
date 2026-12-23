@@ -152,3 +152,28 @@
           aws-teardown 후 aws CLI 조회: EKS·스택·EC2·EBS(monitoring 디스크 포함)·로드밸런서·EIP·NAT·VPC·ENI 0, 남은 것 ECR 만.
           메모: 알림은 Grafana 의 Alerting 메뉴(Grafana 자체 알림)가 아니라 Alertmanager 화면 localhost:9093 에서 본다.
   - 2026-12-06 결정: compose 먼저(10-1~10-4 완료) → 클러스터는 10-5
+
+## 임베딩 서비스 모니터링 (7단계 E5 ④, 2026-12-23)
+
+embedding-service(Python)는 10단계 뒤에 생겨서 따로 붙였다. 앱 쪽 지표는 E1 에서 이미 있었다(관리 포트 9085 `/actuator/prometheus` — Spring 과 같은 경로로 맞춤).
+
+- **2026-12-23 결정**: ① job 을 **embedding-service 로 따로**(spring-apps 에 넣으면 힙·GC·http_server_requests 패널과 5xx·힙 규칙에 빈 줄만 생김). 공통은 "꺼짐" 하나 →
+  AppDown 이 `job=~"spring-apps|embedding-service"`. AppNoAvailablePods 는 원래 네임스페이스의 모든 Deployment 라 그대로 잡는다.
+  ② compose 대상은 `down_expected: "true"`(mcp-server 와 같은 표시) — 선택 프로필이라 평소 꺼져 있어 알림이 늘 울리게 된다. 클러스터 PodMonitor 에는 안 붙임(늘 감시).
+- 수집: compose prometheus.yml job embedding-service → `embedding-service:9085`(같은 compose 네트워크, 호스트에는 9085 를 안 엶 — 호스트 `uv run` 이면 DOWN).
+  클러스터 infra/k8s/monitoring/pod-monitor.yaml 에 PodMonitor coupon-rush-embedding(라벨 app.kubernetes.io/name=embedding-service, 포트 management, job·application relabel).
+  NetworkPolicy embedding-service-ingress 는 E5 ③ 에서 이미 monitoring 의 Prometheus → 9085 를 허용해 둠.
+- 알림(그룹 coupon-rush-embedding, 모두 warning — 꺼져도 검색은 키워드 결과로 동작): 규칙 14 → 18개
+  - EmbeddingUnavailable: coupon-api 가 본 실패 = `event_search_semantic_total{result="unavailable"}` + `coupon_embedding_attempts_total{result="failure"}` 의 10분 increase > 2.
+    쓰는 쪽이 실제로 겪는 문제를 본다 — compose 에서 AppDown 을 뺐어도 기능을 켠 채 서비스가 없으면 이것이 뜬다.
+  - EmbeddingUnauthorized: `embedding_requests_total{outcome="unauthorized"}` 5분에 1건이라도 — 거의 항상 두 서비스의 EMBEDDING_API_TOKEN 불일치.
+  - EmbeddingSlowQueries: 검색어(kind=query) p95 > 0.5초 10분 — coupon-api 가 1초까지만 기다리므로 그 절반. passage(묶음, 32개면 0.6초)는 안 본다.
+  - EmbeddingMemoryHigh: `process_resident_memory_bytes{job="embedding-service"}` > 1.25GiB 5분 — 제한 1536Mi 의 약 80%. 값은 Linux 에서만(호스트 uv run 은 Windows).
+  - promtool 테스트 6개 시나리오 추가(AppDown embedding·down_expected 제외, Unavailable 2건 넘김/4건 firing/10분 뒤 해제, Unauthorized 즉시, Slow 975ms·passage 무시, Memory 1.304GiB).
+- 대시보드: 업무 지표 끝에 "의미 검색 — 임베딩" 구역(행 id 104, 패널 24~30) — 상태(UP/DOWN), 뜻 검색 결과 표, 임베딩 요청(분당, 결과별), 계산 시간 p95(query·passage),
+  쿠폰 벡터 만들기(create·backfill 성공·실패·저장, 분당), 메모리 vs 제한(vector(1610612736) 선), 벡터로 바꾼 글 표. 기존 패널은 글자 그대로 두고 끝에만 추가.
+- 실제 확인 (compose, 2026-12-23): infra + embedding + monitoring 프로필 + coupon-api bootRun(llm-service 끔 → 검색은 TIMEOUT 뒤 FALLBACK 경로).
+  Targets embedding-service UP, 규칙 4개 health ok. 검색 3건 → semantic used 3·embedding success 3·query 글 3, 틀린 토큰 curl 1건 → EmbeddingUnauthorized firing → Alertmanager 도착.
+  embedding-service stop → 검색 3건 모두 UNAVAILABLE → 약 1분 뒤 EmbeddingUnavailable firing(요약 "4건" — increase() 의 구간 끝 추정, 10-4 메모와 같은 현상) → Alertmanager 도착,
+  AppDown 에는 embedding-service 가 안 나옴(down_expected). 다시 켠 뒤 Grafana API 로 대시보드를 읽어 새 패널 쿼리 8개를 Prometheus 에 돌림 → 모두 값 있음(메모리 약 750MB).
+  클러스터는 꺼져 있어 `kubectl kustomize infra/k8s/monitoring`(PodMonitor 2개)·promtool check config 까지만 — 클러스터 수집은 다음에 켤 때 monitoring-setup.ps1 다시 실행 후 Targets 확인.

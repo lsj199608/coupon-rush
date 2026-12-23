@@ -238,13 +238,17 @@ docker compose --profile monitoring up -d     # 끄기: docker compose --profile
   맨 아래 **채팅** 구역(10-3c): 지금 열린 연결(회원·비로그인), 초당 메시지(보냄 vs 방에 전달), 보내기 거절(도배 한도·내용·Redis 장애),
   연결 거절(티켓 만료 등), 대화 저장(성공·실패 시도·버림), 저장 대기열. 지표 이름은 `web_chat_*`, **web-chat-service 를 bootRun 으로 띄웠을 때만** 값이 있습니다.
   방(이벤트)별 숫자는 지표에 넣지 않습니다. 서버가 여러 대면 "방에 전달"이 "보냄 × 대수"가 정상입니다.
+  그 아래 **의미 검색 — 임베딩** 구역(7단계 E5): embedding-service UP/DOWN, 검색에서 뜻 검색을 썼나(used·unavailable·skipped), 임베딩 요청(결과별),
+  계산 시간 p95(검색어·쿠폰 글), 쿠폰 벡터 만들기, 메모리 vs 제한, 벡터로 바꾼 글 수. 지표 이름은 `embedding_*`(embedding-service)·`coupon_embedding_*`·`event_search_semantic_*`(coupon-api).
+  embedding-service 쪽 패널은 **embedding 프로필 컨테이너를 켰을 때만** 값이 있습니다(`docker compose --profile embedding --profile monitoring up -d`).
 - **Prometheus** http://localhost:9090 → Status → Targets 에서 앱마다 수집 성공(UP)/실패를 봅니다.
-- **알림 (10-4)**: 규칙은 `infra/monitoring/prometheus/rules/coupon-rush.rules.yml`(14개 — 앱 다운, 가용 Pod 0개(클러스터 전용), 5xx 비율, 응답 느림, DB 커넥션 대기, 힙,
-  Kafka 발행 실패, DLT, 재고 미적재, 컨슈머 밀림, LLM 예산 80%, LLM TIMEOUT 잦음, 채팅 저장 포기·대기열).
+- **알림 (10-4)**: 규칙은 `infra/monitoring/prometheus/rules/coupon-rush.rules.yml`(18개 — 앱 다운, 가용 Pod 0개(클러스터 전용), 5xx 비율, 응답 느림, DB 커넥션 대기, 힙,
+  Kafka 발행 실패, DLT, 재고 미적재, 컨슈머 밀림, LLM 예산 80%, LLM TIMEOUT 잦음, 임베딩 못 씀·토큰 거절·검색어 느림·메모리, 채팅 저장 포기·대기열).
   Prometheus http://localhost:9090/alerts 에서 규칙별 상태(inactive / pending = 조건은 맞지만 지속 시간 전 / firing),
   firing 은 **Alertmanager** http://localhost:9093 으로 넘어가 같은 앱·같은 문제끼리 묶입니다(Silences 로 잠시 끄기).
   지금은 보낼 곳 없이 화면에서만 봅니다(메신저로 받으려면 `infra/monitoring/alertmanager/alertmanager.yml`의 receivers — 웹훅 주소는 비밀값).
   로컬에서는 **bootRun 안 한 앱은 앱 다운 알림이 뜨는 게 정상**입니다(1분 뒤). mcp-server는 늘 DOWN이라 대상에서 뺐습니다(prometheus.yml 의 `down_expected: "true"` 표시).
+  embedding-service(선택 프로필)도 같은 표시로 앱 다운에서 뺐습니다 — 켜 두었는데 검색이 임베딩을 못 쓰면 "임베딩 못 씀"(coupon-api 지표)이 뜹니다.
   규칙 테스트: `docker run --rm -v "C:/dev/coupon-rush/infra/monitoring/prometheus/rules:/rules:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /rules/coupon-rush.rules.test.yml`
 - 세 화면 모두 이 PC(127.0.0.1)에서만 열립니다.
 - **mcp-server는 평소 DOWN이 정상**입니다(관리 포트가 127.0.0.1에만 열려 컨테이너에서 닿지 않음). 지표를 보려면 `.\gradlew :mcp-server:bootRun --args="--management.server.address=0.0.0.0"`.

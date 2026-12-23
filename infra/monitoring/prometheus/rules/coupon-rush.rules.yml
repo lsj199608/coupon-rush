@@ -19,7 +19,8 @@ groups:
         # down_expected="true" 대상은 뺀다 — compose 의 mcp-server 는 관리 포트가 127.0.0.1 에만 열려 컨테이너(Prometheus)가 못 긁어서 평소 DOWN 이 정상이다.
         # 그 표시는 compose prometheus.yml 이 대상에 붙인다(2026-12-08, 10-5): 클러스터에서는 mcp-server 도 닿으므로 같은 규칙으로 감시된다.
         # 다른 앱은 bootRun 을 안 했으면 그대로 뜬다 — "꺼져 있다"는 사실이 맞으므로
-        expr: up{job="spring-apps", down_expected!="true"} == 0
+        # embedding-service(Python, 7단계 E5 ④)는 job 이 따로지만 "꺼짐"은 같이 본다. compose 에선 선택 프로필이라 down_expected 로 빠진다
+        expr: up{job=~"spring-apps|embedding-service", down_expected!="true"} == 0
         for: 1m
         labels:
           severity: critical
@@ -155,6 +156,58 @@ groups:
         annotations:
           summary: "LLM 요청 TIMEOUT {{ printf `%.0f` $value }}건 (최근 10분)"
           description: "결과가 마감 안에 오지 않음. llm-service 가 떠 있는지(AppDown), llm-requests 컨슈머 lag, 실제 LLM 응답 시간(LLM 호출 시간 p95)을 본다."
+
+  # ───────────────────────── 의미 검색 — 임베딩 (7단계 E5 ④) ─────────────────────────
+  # embedding-service 가 문제여도 검색은 키워드 결과로 동작하고 쿠폰 벡터는 1분마다 다시 채워진다 → 모두 warning.
+  # "꺼짐" 자체는 위 AppDown·AppNoAvailablePods 가 본다(클러스터). 여기는 쓰는 쪽(coupon-api)이 겪는 문제와 서비스 안쪽 상태
+  - name: coupon-rush-embedding
+    rules:
+      - alert: EmbeddingUnavailable
+        # coupon-api 가 embedding-service 를 못 쓴 횟수 = 검색 결과를 만들며 뜻 검색 실패(unavailable) + 쿠폰 벡터 만들기 실패.
+        # 10분에 3건 이상 — 한 번 튄 것은 넘기고, 꺼진 동안은 채우기 스케줄러가 1분마다 실패하거나 검색마다 쌓여 곧 넘는다.
+        # compose 에서 embedding 프로필을 켜지 않으면 AppDown 은 안 뜨지만(down_expected) 토큰을 넣어 기능을 켜 둔 채라면 이 알림이 뜬다 — 맞는 신호
+        expr: |
+          sum(increase(event_search_semantic_total{result="unavailable"}[10m]))
+          + sum(increase(coupon_embedding_attempts_total{result="failure"}[10m]))
+          > 2
+        labels:
+          severity: warning
+        annotations:
+          summary: "embedding-service 를 못 씀 {{ printf `%.0f` $value }}건 (최근 10분) — 검색은 키워드 결과로만"
+          description: "coupon-api 가 임베딩 호출에 실패(꺼짐·느림·토큰 불일치·모델 읽는 중). 검색은 키워드 결과로, 쿠폰 벡터는 복구 뒤 1분마다 채워진다. embedding-service 가 떠 있는지(Targets·kubectl get pods), coupon-api 로그의 '임베딩' WARN 을 본다."
+
+      - alert: EmbeddingUnauthorized
+        # 401 은 거의 항상 설정 실수 — coupon-api 와 embedding-service 의 EMBEDDING_API_TOKEN 이 다르다(한쪽만 .env·Secret 을 고침).
+        # 다른 서비스는 부르지 않으므로 한 건이라도 있으면 바로
+        expr: sum(increase(embedding_requests_total{outcome="unauthorized"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "embedding-service 토큰 거절 {{ printf `%.0f` $value }}건 (최근 5분)"
+          description: "X-Internal-Token 이 틀리거나 없는 요청. 두 서비스의 EMBEDDING_API_TOKEN 이 같은지 본다(로컬 infra/.env, 클러스터는 local-setup.ps1 이 만든 Secret 2개 → rollout restart)."
+
+      - alert: EmbeddingSlowQueries
+        # 검색어 벡터(kind=query, 글 1개 — 평소 30ms 안쪽) p95 가 0.5초 넘음. coupon-api 는 검색어 벡터를 1초까지만 기다리므로 그 절반에서 미리 알린다.
+        # 쿠폰 글 묶음(passage, 32개면 0.6초)은 원래 느리고 사용자가 기다리지 않아서 보지 않는다. 요청이 없으면 값이 없어(NaN) 안 뜬다
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(embedding_duration_seconds_bucket{kind="query"}[5m]))) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "검색어 임베딩 p95 {{ $value | humanizeDuration }}"
+          description: "검색어 하나 계산이 10분 넘게 느림 — 1초를 넘기면 검색이 뜻 검색 없이(UNAVAILABLE) 끝난다. CPU 부족(다른 Pod·긴 글 묶음과 경쟁)·메모리를 본다."
+
+      - alert: EmbeddingMemoryHigh
+        # 프로세스 실제 메모리(RSS)가 1.25GiB 넘음 — 제한 1536Mi(compose mem_limit·k8s limits)의 약 80%. 넘으면 컨테이너가 강제 종료된다.
+        # 측정: 기동 직후 679MB, 긴 글 32개씩 20번 뒤 912MB (2026-12-16). 값은 Linux(컨테이너)에서만 나온다
+        expr: process_resident_memory_bytes{job="embedding-service"} > 1342177280
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "embedding-service 메모리 {{ $value | humanize1024 }}B (제한 1.5GiB)"
+          description: "5분 넘게 1.25GiB 넘음 — 곧 메모리 제한으로 강제 종료·재시작. 긴 글 묶음이 몰렸는지 보고, 계속이면 제한을 올리거나 묶음 크기(32)를 줄인다."
 
   # ───────────────────────── 채팅 (10-3c) ─────────────────────────
   - name: coupon-rush-web-chat

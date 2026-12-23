@@ -206,10 +206,11 @@ coupon-api ─ HTTP /internal/embeddings ─▶ embedding-service (쿠폰 생성
 - 결정·파일·실행 순서·비용·만난 문제: [docs/aws-deploy.md](docs/aws-deploy.md). 다른 PC에서 시작할 때 필요한 것(git에 없는 DUCKDNS_TOKEN·인증서 백업)은 docs/progress.md 8단계.
 
 ### 모니터링
-- 앱 4개가 관리 포트(9080~9083) /actuator/prometheus로 내보냄(coupon-batch 제외). compose `monitoring` 프로필로 수집·대시보드·알림.
+- 앱 4개가 관리 포트(9080~9083) /actuator/prometheus로 내보냄(coupon-batch 제외) + embedding-service 9085(같은 경로, **job은 embedding-service로 따로** — Java 패널·규칙과 안 섞이게).
+  compose `monitoring` 프로필로 수집·대시보드·알림. compose의 선택 프로필 대상(mcp-server·embedding-service)은 `down_expected: "true"`로 AppDown에서 뺀다.
 - 대시보드는 infra/monitoring/grafana/dashboards/*.json 파일이 기준(화면에서 고치면 Export해서 옮김), 알림 규칙 rules/coupon-rush.rules.yml(+ promtool 테스트).
 - 클러스터(10-5): **kube-prometheus-stack Helm**(네임스페이스·릴리스 monitoring, 차트 버전은 monitoring-setup.ps1) + kube-state-metrics. node-exporter·컨트롤 플레인 수집은 끔(infra/k8s/monitoring/values-local.yaml).
-  우리 앱은 PodMonitor(포트 이름 management, relabel 로 job=spring-apps·application) → 대시보드·규칙을 compose 와 같은 파일로. 원본은 infra/monitoring/ 하나 — monitoring-setup.ps1 이 Secret·ConfigMap·PrometheusRule 로 넣는다.
+  우리 앱은 PodMonitor 2개(포트 이름 management, relabel 로 job=spring-apps 또는 embedding-service·application) → 대시보드·규칙을 compose 와 같은 파일로. 원본은 infra/monitoring/ 하나 — monitoring-setup.ps1 이 Secret·ConfigMap·PrometheusRule 로 넣는다.
   상세 [docs/design/monitoring.md](docs/design/monitoring.md)
 
 ## 6. 자주 쓰는 명령 (PowerShell 기준)

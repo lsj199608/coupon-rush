@@ -32,3 +32,30 @@ spec:
           targetLabel: application
         - sourceLabels: [__meta_kubernetes_pod_name]
           targetLabel: pod
+---
+# 임베딩 서비스 (7단계 E5 ④, Python) — compose prometheus.yml 의 job embedding-service 와 같은 이름으로.
+# Spring 앱과 job 을 나눈 이유는 그 파일 설명. 클러스터에서는 늘 떠 있어야 하므로 down_expected 를 붙이지 않는다(꺼지면 AppDown·AppNoAvailablePods).
+# NetworkPolicy embedding-service-ingress 가 monitoring 네임스페이스의 Prometheus → 9085 를 이미 허용한다(EKS 에서 필요)
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: coupon-rush-embedding
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [coupon-rush]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: embedding-service
+  podMetricsEndpoints:
+    - port: management            # 9085
+      path: /actuator/prometheus
+      interval: 15s
+      scrapeTimeout: 5s
+      relabelings:
+        - targetLabel: job
+          replacement: embedding-service
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+          targetLabel: application
+        - sourceLabels: [__meta_kubernetes_pod_name]
+          targetLabel: pod

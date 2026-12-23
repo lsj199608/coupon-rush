@@ -1179,6 +1179,399 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 104,
+      "type": "row",
+      "title": "의미 검색 — 임베딩 (embedding-service = 글 → 벡터, coupon-api = 검색·쿠폰 벡터 저장)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 71,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 24,
+      "type": "stat",
+      "title": "embedding-service",
+      "description": "관리 포트(9085) 수집 성공 여부. compose 에서는 embedding 프로필을 켜야 UP — 평소 DOWN 이 정상이고 알림(AppDown)도 안 뜬다(down_expected). 클러스터에서는 늘 UP 이어야 한다. DOWN 이어도 검색은 키워드 결과로 동작한다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 4,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min(up{job=\"embedding-service\"})",
+          "instant": true
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "수집 대상 없음",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 25,
+      "type": "table",
+      "title": "검색에서 뜻 검색을 썼나 (화면 위 시간 범위 동안)",
+      "description": "검색 결과를 만들 때마다 1건(coupon-api). used = 검색어 벡터로 뜻이 가까운 쿠폰까지 찾음, unavailable = embedding-service 문제(꺼짐·느림 1초 넘음·토큰)로 키워드 결과만, skipped = 쓸 일이 없음(검색 단어 없음·EMBEDDING_API_TOKEN 이 없어 기능 꺼짐). unavailable 이 쌓이면 EmbeddingUnavailable 알림.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 72,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (increase(event_search_semantic_total{application=\"coupon-api\"}[$__range])) > 0",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "result": 0,
+              "Value": 1
+            },
+            "renameByName": {
+              "result": "결과",
+              "Value": "건수"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "건수",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          },
+          "noValue": "검색 없음"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "임베딩 요청 (분당, 결과별)",
+      "description": "embedding-service 가 받은 POST /internal/embeddings. success = 벡터를 돌려줌, invalid = 형식 오류(빈 글·32개 넘음·1,000자 넘음 — coupon-api 버그 신호), unauthorized = 토큰 틀림(두 서비스의 EMBEDDING_API_TOKEN 이 다름 — 바로 알림), not_ready = 모델을 읽는 중(기동 직후), error = 계산 중 예외. 평소엔 검색할 때와 쿠폰을 만들 때만 생긴다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 72,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (rate(embedding_requests_total{job=\"embedding-service\"}[1m])) * 60",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "계산 시간 p95 (query = 검색어 1개, passage = 쿠폰 글 묶음)",
+      "description": "모델 계산만(HTTP 대기 제외), 요청 하나 = 묶음 하나. query 는 평소 30ms 안쪽 — coupon-api 가 1초까지만 기다리므로 0.5초 넘게 10분이면 EmbeddingSlowQueries 알림. passage 는 32개 묶음이면 0.6초쯤이 정상(사용자가 기다리지 않음). 최근 5분에 요청이 없으면 선이 끊긴다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 72,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (kind, le) (rate(embedding_duration_seconds_bucket{job=\"embedding-service\"}[5m])))",
+          "legendFormat": "{{kind}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "쿠폰 벡터 만들기 (coupon-api, 분당)",
+      "description": "create = 쿠폰을 만든 직후 한 번(쿠폰 하나), backfill = 1분마다 벡터가 없거나 모델이 다른 쿠폰을 32개씩 채움(묶음 하나). success·failure 는 embedding-service 호출 횟수, saved 는 저장한 쿠폰 수. embedding-service 가 꺼진 동안은 backfill failure 가 1분마다 생기고(채울 쿠폰이 있을 때), 다시 켜면 saved 로 채워진다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 10,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (trigger, result) (increase(coupon_embedding_attempts_total{application=\"coupon-api\"}[1m]))",
+          "legendFormat": "{{trigger}} {{result}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (trigger) (increase(coupon_embedding_saved_total{application=\"coupon-api\"}[1m]))",
+          "legendFormat": "{{trigger}} saved"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "메모리 (프로세스 RSS) vs 제한",
+      "description": "embedding-service 프로세스가 실제로 쓰는 메모리. 측정: 기동 직후 약 680MB, 긴 글 묶음을 계속 받으면 약 910MB(2026-12-16). 제한 1.5GiB(compose mem_limit·k8s limits)를 넘으면 강제 종료·재시작 — 1.25GiB 넘게 5분이면 EmbeddingMemoryHigh 알림. 값은 Linux(컨테이너)에서만 나온다(호스트 uv run 은 Windows 라 없음).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 80,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_resident_memory_bytes{job=\"embedding-service\"}",
+          "legendFormat": "{{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "vector(1610612736)",
+          "legendFormat": "제한 1.5GiB"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 30,
+      "type": "table",
+      "title": "벡터로 바꾼 글 (화면 위 시간 범위 동안)",
+      "description": "embedding-service 가 계산한 글 수. query = 검색어(검색 1번에 1개), passage = 쿠폰 글(쿠폰 하나에 1개, 채우기는 32개씩). passage 가 쿠폰 수보다 훨씬 많으면 같은 쿠폰을 계속 다시 만드는 것(모델 이름 불일치 등)일 수 있다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 80,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind) (increase(embedding_texts_total{job=\"embedding-service\"}[$__range])) > 0",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "kind": 0,
+              "Value": 1
+            },
+            "renameByName": {
+              "kind": "종류",
+              "Value": "건수"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "건수",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          },
+          "noValue": "계산 없음"
+        },
+        "overrides": []
+      }
     }
   ]
 }

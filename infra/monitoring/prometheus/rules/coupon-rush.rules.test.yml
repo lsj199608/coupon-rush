@@ -189,3 +189,115 @@ tests:
             exp_annotations:
               summary: "채팅 저장 대기열 1.5k건"
               description: "평소 0 근처(0.2초마다 비움)인데 2분 넘게 쌓임 — DB 가 느리거나 죽었다. 10,000 이 차면 저장을 포기하기 시작한다."
+
+  # ── AppDown — embedding-service (7단계 E5 ④): job 이 달라도 꺼짐은 같이 본다. compose 대상(down_expected="true")은 빠진다 ──
+  - interval: 1m
+    input_series:
+      - series: 'up{job="embedding-service", application="embedding-service", instance="10.1.0.20:9085"}'
+        values: '1 0 0 0'                # 클러스터 Pod — 1분에 응답 없음
+      - series: 'up{job="embedding-service", application="embedding-service", down_expected="true", instance="embedding-service:9085"}'
+        values: '0 0 0 0'                # compose — 프로필을 안 켜서 계속 DOWN
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AppDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: embedding-service
+              application: embedding-service
+              instance: 10.1.0.20:9085
+            exp_annotations:
+              summary: "embedding-service 에서 지표를 가져오지 못함 (꺼졌거나 응답 없음)"
+              description: "1분 넘게 관리 포트(10.1.0.20:9085) 수집 실패. 로컬이면 bootRun 을 안 했을 수 있다. Prometheus → Status → Targets 에 실패 이유가 있다."
+
+  # ── EmbeddingUnavailable: 2건까지는 넘기고, 꺼진 채 채우기 스케줄러가 1분마다 실패하면 뜬다. 멈추면 10분 뒤 풀린다 ──
+  - interval: 1m
+    input_series:
+      - series: 'event_search_semantic_total{application="coupon-api", result="unavailable"}'
+        values: '0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'   # 4분에 검색 1건
+      - series: 'coupon_embedding_attempts_total{application="coupon-api", trigger="backfill", result="failure"}'
+        values: '0 0 0 0 0 1 2 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3'   # 5~7분 1분마다 실패, 8분에 복구
+      - series: 'coupon_embedding_attempts_total{application="coupon-api", trigger="create", result="failure"}'
+        values: '0x26'
+    alert_rule_test:
+      - eval_time: 5m                    # 2건 → 아직
+        alertname: EmbeddingUnavailable
+        exp_alerts: []
+      - eval_time: 8m                    # 4건 → firing
+        alertname: EmbeddingUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "embedding-service 를 못 씀 4건 (최근 10분) — 검색은 키워드 결과로만"
+              description: "coupon-api 가 임베딩 호출에 실패(꺼짐·느림·토큰 불일치·모델 읽는 중). 검색은 키워드 결과로, 쿠폰 벡터는 복구 뒤 1분마다 채워진다. embedding-service 가 떠 있는지(Targets·kubectl get pods), coupon-api 로그의 '임베딩' WARN 을 본다."
+      - eval_time: 25m                   # 마지막 실패에서 10분 넘게 지남 → 풀림
+        alertname: EmbeddingUnavailable
+        exp_alerts: []
+
+  # ── EmbeddingUnauthorized: 401 한 건이면 바로 ──
+  - interval: 1m
+    input_series:
+      - series: 'embedding_requests_total{job="embedding-service", application="embedding-service", outcome="unauthorized"}'
+        values: '0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: EmbeddingUnauthorized
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: EmbeddingUnauthorized
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "embedding-service 토큰 거절 1건 (최근 5분)"
+              description: "X-Internal-Token 이 틀리거나 없는 요청. 두 서비스의 EMBEDDING_API_TOKEN 이 같은지 본다(로컬 infra/.env, 클러스터는 local-setup.ps1 이 만든 Secret 2개 → rollout restart)."
+
+  # ── EmbeddingSlowQueries: 검색어 계산이 모두 0.5~1초 → p95 0.975초, 10분 계속이면 firing. 글 묶음(passage)이 느린 건 안 본다 ──
+  - interval: 1m
+    input_series:
+      - series: 'embedding_duration_seconds_bucket{job="embedding-service", kind="query", le="0.25"}'
+        values: '0x20'
+      - series: 'embedding_duration_seconds_bucket{job="embedding-service", kind="query", le="0.5"}'
+        values: '0x20'
+      - series: 'embedding_duration_seconds_bucket{job="embedding-service", kind="query", le="1.0"}'
+        values: '0+10x20'
+      - series: 'embedding_duration_seconds_bucket{job="embedding-service", kind="query", le="+Inf"}'
+        values: '0+10x20'
+      - series: 'embedding_duration_seconds_bucket{job="embedding-service", kind="passage", le="1.0"}'
+        values: '0x20'
+      - series: 'embedding_duration_seconds_bucket{job="embedding-service", kind="passage", le="+Inf"}'
+        values: '0+10x20'                # 글 묶음은 전부 1초 넘음 — 그래도 알림 없음
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: EmbeddingSlowQueries
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: EmbeddingSlowQueries
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "검색어 임베딩 p95 975ms"
+              description: "검색어 하나 계산이 10분 넘게 느림 — 1초를 넘기면 검색이 뜻 검색 없이(UNAVAILABLE) 끝난다. CPU 부족(다른 Pod·긴 글 묶음과 경쟁)·메모리를 본다."
+
+  # ── EmbeddingMemoryHigh: 1.4GB 가 5분 넘게 → firing ──
+  - interval: 1m
+    input_series:
+      - series: 'process_resident_memory_bytes{job="embedding-service", application="embedding-service", instance="embedding-service:9085"}'
+        values: '900000000 1400000000x7'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: EmbeddingMemoryHigh
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: EmbeddingMemoryHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: embedding-service
+              application: embedding-service
+              instance: embedding-service:9085
+            exp_annotations:
+              summary: "embedding-service 메모리 1.304GiB (제한 1.5GiB)"
+              description: "5분 넘게 1.25GiB 넘음 — 곧 메모리 제한으로 강제 종료·재시작. 긴 글 묶음이 몰렸는지 보고, 계속이면 제한을 올리거나 묶음 크기(32)를 줄인다."

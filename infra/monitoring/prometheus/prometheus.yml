@@ -44,6 +44,19 @@ scrape_configs:
       - targets: ["host.docker.internal:9083"]
         labels: { application: web-chat-service }
 
+  # 임베딩 서비스 (7단계 E5 ④, Python). Spring 앱이 아니라 job 을 따로 둔다 — spring-apps 의 패널·규칙(힙·GC·http_server_requests)은
+  # Java 지표라 여기엔 값이 없어 빈 줄만 생긴다. 공통인 건 "꺼짐"(AppDown 이 두 job 을 같이 봄)뿐.
+  # 경로는 Spring 과 같은 /actuator/prometheus (embedding-service 가 일부러 맞춤)
+  - job_name: embedding-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # compose 의 embedding 프로필 컨테이너 — 같은 compose 네트워크라 서비스 이름으로 닿는다(관리 포트 9085 는 호스트에 열지 않음).
+      # 선택 프로필이라 평소엔 꺼져 있다 → down_expected="true" 로 AppDown 에서 뺀다(2026-12-23 결정).
+      #   켜 두었는데 검색이 임베딩을 못 쓰면 coupon-api 쪽 지표로 EmbeddingUnavailable 이 잡는다.
+      # 호스트에서 `uv run embedding-service` 로 띄웠다면 이 대상은 DOWN 이다(그땐 host.docker.internal:9085 로 바꿔 보면 됨)
+      - targets: ["embedding-service:9085"]
+        labels: { application: embedding-service, down_expected: "true" }
+
   # Prometheus 자기 자신 (수집 시간·저장량 등) — 수집이 느려지면 여기서 먼저 보인다
   - job_name: prometheus
     static_configs:
