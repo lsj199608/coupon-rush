@@ -163,12 +163,15 @@ embedding-service(Python)는 10단계 뒤에 생겨서 따로 붙였다. 앱 쪽
 - 수집: compose prometheus.yml job embedding-service → `embedding-service:9085`(같은 compose 네트워크, 호스트에는 9085 를 안 엶 — 호스트 `uv run` 이면 DOWN).
   클러스터 infra/k8s/monitoring/pod-monitor.yaml 에 PodMonitor coupon-rush-embedding(라벨 app.kubernetes.io/name=embedding-service, 포트 management, job·application relabel).
   NetworkPolicy embedding-service-ingress 는 E5 ③ 에서 이미 monitoring 의 Prometheus → 9085 를 허용해 둠.
-- 알림(그룹 coupon-rush-embedding, 모두 warning — 꺼져도 검색은 키워드 결과로 동작): 규칙 14 → 18개
+- 알림(그룹 coupon-rush-embedding, 모두 warning — 꺼져도 검색은 키워드 결과로 동작): 규칙 14 → 18개 (2026-12-26 에 EmbeddingErrors 추가 → 19개)
   - EmbeddingUnavailable: coupon-api 가 본 실패 = `event_search_semantic_total{result="unavailable"}` + `coupon_embedding_attempts_total{result="failure"}` 의 10분 increase > 2.
     쓰는 쪽이 실제로 겪는 문제를 본다 — compose 에서 AppDown 을 뺐어도 기능을 켠 채 서비스가 없으면 이것이 뜬다.
   - EmbeddingUnauthorized: `embedding_requests_total{outcome="unauthorized"}` 5분에 1건이라도 — 거의 항상 두 서비스의 EMBEDDING_API_TOKEN 불일치.
+  - EmbeddingErrors(2026-12-26 추가): `embedding_requests_total{outcome="error"}` 5분에 1건이라도 — 모델 계산 중 예외. invalid(부르는 쪽 버그)·not_ready(기동 직후)는 안 본다.
   - EmbeddingSlowQueries: 검색어(kind=query) p95 > 0.5초 10분 — coupon-api 가 1초까지만 기다리므로 그 절반. passage(묶음, 32개면 0.6초)는 안 본다.
   - EmbeddingMemoryHigh: `process_resident_memory_bytes{job="embedding-service"}` > 1.25GiB 5분 — 제한 1536Mi 의 약 80%. 값은 Linux 에서만(호스트 uv run 은 Windows).
+  - 규칙 라벨 **application: embedding-service**(2026-12-26 추가) — sum() 이 라벨을 지워서 직접 붙인다. 있어야 Alertmanager 억제(AppDown 이면 같은 앱 warning 숨김)가
+    임베딩 알림에도 걸린다. compose 는 down_expected 라 AppDown 이 안 뜨므로 실제 효과는 클러스터에서.
   - promtool 테스트 6개 시나리오 추가(AppDown embedding·down_expected 제외, Unavailable 2건 넘김/4건 firing/10분 뒤 해제, Unauthorized 즉시, Slow 975ms·passage 무시, Memory 1.304GiB).
 - 대시보드: 업무 지표 끝에 "의미 검색 — 임베딩" 구역(행 id 104, 패널 24~30) — 상태(UP/DOWN), 뜻 검색 결과 표, 임베딩 요청(분당, 결과별), 계산 시간 p95(query·passage),
   쿠폰 벡터 만들기(create·backfill 성공·실패·저장, 분당), 메모리 vs 제한(vector(1610612736) 선), 벡터로 바꾼 글 표. 기존 패널은 글자 그대로 두고 끝에만 추가.

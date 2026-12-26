@@ -214,6 +214,8 @@
             + promtool 시나리오 6개, 업무 지표 대시보드에 "의미 검색 — 임베딩" 구역(패널 7개). Java·Python 코드 변화 없음.
             확인(compose + coupon-api bootRun): Targets UP, 검색 → used·요청 지표, 틀린 토큰 → EmbeddingUnauthorized, 서비스 stop + 검색 → UNAVAILABLE → EmbeddingUnavailable
             (둘 다 Alertmanager 도착), AppDown 엔 안 나옴, 새 패널 쿼리 모두 값. 클러스터 수집은 다음에 켤 때(monitoring-setup.ps1 다시 실행 → Targets).
+            2026-12-26 보강: 다른 PC 에서 따로 만든 같은 작업(미커밋)과 비교해 두 가지만 옮김 — 임베딩 알림에 application 라벨(AppDown 억제가 걸리게),
+            EmbeddingErrors(계산 예외) 알림 + promtool 시나리오 1개 → 규칙 19개. 확인은 promtool check·test 까지(실제 억제는 다음에 클러스터 켤 때).
             상세 [design/monitoring.md](design/monitoring.md)의 "임베딩 서비스 모니터링".
       - [ ] ⑤ 문서·수동 확인(manual-check 기록표 — Grafana 화면 눈으로 보기 포함) ← **다음 작업** → E 완료
       - **알려진 점 — 고치지 않기로 함 (2026-12-20)**: 검색 화면은 같은 검색어 결과를 브라우저 메모리(TanStack Query)에 5분간 재사용한다

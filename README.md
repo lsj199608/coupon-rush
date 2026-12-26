@@ -242,8 +242,8 @@ docker compose --profile monitoring up -d     # 끄기: docker compose --profile
   계산 시간 p95(검색어·쿠폰 글), 쿠폰 벡터 만들기, 메모리 vs 제한, 벡터로 바꾼 글 수. 지표 이름은 `embedding_*`(embedding-service)·`coupon_embedding_*`·`event_search_semantic_*`(coupon-api).
   embedding-service 쪽 패널은 **embedding 프로필 컨테이너를 켰을 때만** 값이 있습니다(`docker compose --profile embedding --profile monitoring up -d`).
 - **Prometheus** http://localhost:9090 → Status → Targets 에서 앱마다 수집 성공(UP)/실패를 봅니다.
-- **알림 (10-4)**: 규칙은 `infra/monitoring/prometheus/rules/coupon-rush.rules.yml`(18개 — 앱 다운, 가용 Pod 0개(클러스터 전용), 5xx 비율, 응답 느림, DB 커넥션 대기, 힙,
-  Kafka 발행 실패, DLT, 재고 미적재, 컨슈머 밀림, LLM 예산 80%, LLM TIMEOUT 잦음, 임베딩 못 씀·토큰 거절·검색어 느림·메모리, 채팅 저장 포기·대기열).
+- **알림 (10-4)**: 규칙은 `infra/monitoring/prometheus/rules/coupon-rush.rules.yml`(19개 — 앱 다운, 가용 Pod 0개(클러스터 전용), 5xx 비율, 응답 느림, DB 커넥션 대기, 힙,
+  Kafka 발행 실패, DLT, 재고 미적재, 컨슈머 밀림, LLM 예산 80%, LLM TIMEOUT 잦음, 임베딩 못 씀·토큰 거절·계산 실패·검색어 느림·메모리, 채팅 저장 포기·대기열).
   Prometheus http://localhost:9090/alerts 에서 규칙별 상태(inactive / pending = 조건은 맞지만 지속 시간 전 / firing),
   firing 은 **Alertmanager** http://localhost:9093 으로 넘어가 같은 앱·같은 문제끼리 묶입니다(Silences 로 잠시 끄기).
   지금은 보낼 곳 없이 화면에서만 봅니다(메신저로 받으려면 `infra/monitoring/alertmanager/alertmanager.yml`의 receivers — 웹훅 주소는 비밀값).

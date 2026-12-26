@@ -160,6 +160,8 @@ groups:
   # ───────────────────────── 의미 검색 — 임베딩 (7단계 E5 ④) ─────────────────────────
   # embedding-service 가 문제여도 검색은 키워드 결과로 동작하고 쿠폰 벡터는 1분마다 다시 채워진다 → 모두 warning.
   # "꺼짐" 자체는 위 AppDown·AppNoAvailablePods 가 본다(클러스터). 여기는 쓰는 쪽(coupon-api)이 겪는 문제와 서비스 안쪽 상태
+  # 규칙 라벨 application: embedding-service — sum() 이 application 을 지우므로 직접 붙인다. 있어야 Alertmanager 억제(AppDown 이면
+  #   같은 앱의 warning 숨김)가 동작해 원인 하나만 보인다. coupon-api 쪽 지표로 만든 알림도 원인은 embedding-service 라 같은 값
   - name: coupon-rush-embedding
     rules:
       - alert: EmbeddingUnavailable
@@ -172,6 +174,7 @@ groups:
           > 2
         labels:
           severity: warning
+          application: embedding-service
         annotations:
           summary: "embedding-service 를 못 씀 {{ printf `%.0f` $value }}건 (최근 10분) — 검색은 키워드 결과로만"
           description: "coupon-api 가 임베딩 호출에 실패(꺼짐·느림·토큰 불일치·모델 읽는 중). 검색은 키워드 결과로, 쿠폰 벡터는 복구 뒤 1분마다 채워진다. embedding-service 가 떠 있는지(Targets·kubectl get pods), coupon-api 로그의 '임베딩' WARN 을 본다."
@@ -182,9 +185,21 @@ groups:
         expr: sum(increase(embedding_requests_total{outcome="unauthorized"}[5m])) > 0
         labels:
           severity: warning
+          application: embedding-service
         annotations:
           summary: "embedding-service 토큰 거절 {{ printf `%.0f` $value }}건 (최근 5분)"
           description: "X-Internal-Token 이 틀리거나 없는 요청. 두 서비스의 EMBEDDING_API_TOKEN 이 같은지 본다(로컬 infra/.env, 클러스터는 local-setup.ps1 이 만든 Secret 2개 → rollout restart)."
+
+      - alert: EmbeddingErrors
+        # 모델 계산 중 예외(500). 토큰 문제(unauthorized)는 위에서, 입력 오류(invalid)는 부르는 쪽 버그라 테스트가,
+        # not_ready 는 기동 직후 잠깐이라 보지 않는다. 평소 0 이어야 하므로 한 건이라도 있으면 바로
+        expr: sum(increase(embedding_requests_total{outcome="error"}[5m])) > 0
+        labels:
+          severity: warning
+          application: embedding-service
+        annotations:
+          summary: "embedding-service 계산 실패 {{ printf `%.0f` $value }}건 (최근 5분)"
+          description: "글을 벡터로 바꾸다 예외가 났다. embedding-service 로그의 예외를 본다(모델 파일·메모리·입력 글)."
 
       - alert: EmbeddingSlowQueries
         # 검색어 벡터(kind=query, 글 1개 — 평소 30ms 안쪽) p95 가 0.5초 넘음. coupon-api 는 검색어 벡터를 1초까지만 기다리므로 그 절반에서 미리 알린다.
@@ -194,6 +209,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          application: embedding-service
         annotations:
           summary: "검색어 임베딩 p95 {{ $value | humanizeDuration }}"
           description: "검색어 하나 계산이 10분 넘게 느림 — 1초를 넘기면 검색이 뜻 검색 없이(UNAVAILABLE) 끝난다. CPU 부족(다른 Pod·긴 글 묶음과 경쟁)·메모리를 본다."

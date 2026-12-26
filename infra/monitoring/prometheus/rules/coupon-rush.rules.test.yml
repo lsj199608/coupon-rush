@@ -228,6 +228,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              application: embedding-service
             exp_annotations:
               summary: "embedding-service 를 못 씀 4건 (최근 10분) — 검색은 키워드 결과로만"
               description: "coupon-api 가 임베딩 호출에 실패(꺼짐·느림·토큰 불일치·모델 읽는 중). 검색은 키워드 결과로, 쿠폰 벡터는 복구 뒤 1분마다 채워진다. embedding-service 가 떠 있는지(Targets·kubectl get pods), coupon-api 로그의 '임베딩' WARN 을 본다."
@@ -249,9 +250,36 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              application: embedding-service
             exp_annotations:
               summary: "embedding-service 토큰 거절 1건 (최근 5분)"
               description: "X-Internal-Token 이 틀리거나 없는 요청. 두 서비스의 EMBEDDING_API_TOKEN 이 같은지 본다(로컬 infra/.env, 클러스터는 local-setup.ps1 이 만든 Secret 2개 → rollout restart)."
+
+  # ── EmbeddingErrors: 계산 예외 한 건이면 바로. invalid·not_ready 는 아무리 많아도 안 뜬다 ──
+  - interval: 1m
+    input_series:
+      - series: 'embedding_requests_total{job="embedding-service", application="embedding-service", outcome="error"}'
+        values: '0 0 0 1 1 1 1 1 1 1 1'
+      - series: 'embedding_requests_total{job="embedding-service", application="embedding-service", outcome="invalid"}'
+        values: '0+5x10'
+      - series: 'embedding_requests_total{job="embedding-service", application="embedding-service", outcome="not_ready"}'
+        values: '0+5x10'
+    alert_rule_test:
+      - eval_time: 2m                    # invalid·not_ready 만 있음
+        alertname: EmbeddingErrors
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: EmbeddingErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              application: embedding-service
+            exp_annotations:
+              summary: "embedding-service 계산 실패 1건 (최근 5분)"
+              description: "글을 벡터로 바꾸다 예외가 났다. embedding-service 로그의 예외를 본다(모델 파일·메모리·입력 글)."
+      - eval_time: 10m                   # 5분 지남 → 풀림
+        alertname: EmbeddingErrors
+        exp_alerts: []
 
   # ── EmbeddingSlowQueries: 검색어 계산이 모두 0.5~1초 → p95 0.975초, 10분 계속이면 firing. 글 묶음(passage)이 느린 건 안 본다 ──
   - interval: 1m
@@ -277,6 +305,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              application: embedding-service
             exp_annotations:
               summary: "검색어 임베딩 p95 975ms"
               description: "검색어 하나 계산이 10분 넘게 느림 — 1초를 넘기면 검색이 뜻 검색 없이(UNAVAILABLE) 끝난다. CPU 부족(다른 Pod·긴 글 묶음과 경쟁)·메모리를 본다."
